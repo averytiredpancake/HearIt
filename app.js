@@ -1516,18 +1516,79 @@ function openModal(title, sub, out, { copy = true } = {}) {
   $('#modalCopy').hidden = !copy; $('#modal').hidden = false; $('#modalClose').focus();
 }
 function closeModal() { $('#modal').hidden = true; }
-const STOP = new Set('the a an and or but of to in on for with is are was were be been being it its this that these those i me you he she we they him her them my your our their at as by from so not no have has had do does did just like yeah um uh oh okay ok really very can could would should will there here what when where who how all some any if then than also get got going go know think right well'.split(' '));
+const STOP = new Set('the a an and or but of to in on for with is are was were be been being it its this that these those i me you he she we they him her them my your our their at as by from so not no have has had do does did just like yeah um uh oh okay ok really very can could would should will there here what when where who how all some any if then than also get got going go know think right well need want gonna wanna today thing things make see come say said lot something stuff way one'.split(' '));
+const FILLER = /\b(um+|uh+|erm|hmm+|you know|i mean|kind of|sort of|like,|basically|literally|actually|okay so|so yeah|yeah)\b[,]?\s*/gi;
+function tidySentence(s) {
+  s = s.replace(FILLER, '').replace(/^((so|and|but|also|okay|ok|then|because|well|now|anyway)\b[,]?\s*)+/i, '').replace(/\b(\w+)( \1\b)+/gi, '$1').replace(/\s+([,.!?])/g, '$1').replace(/\s+/g, ' ').replace(/^[,;:\s-]+/, '').trim();
+  if (!s) return s;
+  s = s[0].toUpperCase() + s.slice(1);
+  if (!/[.!?…]$/.test(s)) s += '.';
+  return s;
+}
+function splitSentences(text) {
+  const raw = text.replace(/\s+/g, ' ').match(/[^.!?…]+[.!?…]+["')\]]*|[^.!?…]+$/g) || [text];
+  const out = [];
+  for (let s of raw) {
+    let w = s.trim().split(' ');
+    while (w.length > 32) { // no punctuation (live captions): break long runs at natural joints
+      let cut = -1;
+      for (let i = 9; i < Math.min(w.length - 3, 30); i++) if (/[,;:]$/.test(w[i]) || /^(and|but|so|also|okay|because|then|which|when|if)$/i.test(w[i + 1] || '')) { cut = i + 1; break; }
+      if (cut < 0) cut = 22;
+      out.push(w.slice(0, cut).join(' ')); w = w.slice(cut);
+    }
+    out.push(w.join(' '));
+  }
+  return out.map((s) => s.trim()).filter(Boolean);
+}
 function quickSummary(text) {
-  const sents = (text.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text]).map((s) => s.trim()).filter((s) => splitW(s).length > 3);
-  if (sents.length <= 4) return sents.map((s) => '• ' + s).join('\n');
-  const freq = {};
-  for (const w of text.toLowerCase().match(/[\p{L}']+/gu) || []) if (!STOP.has(w) && w.length > 2) freq[w] = (freq[w] || 0) + 1;
-  const scored = sents.map((s, i) => {
-    const ws = s.toLowerCase().match(/[\p{L}']+/gu) || [];
-    return { s, i, sc: ws.reduce((a, w) => a + (freq[w] || 0), 0) / Math.max(5, ws.length) };
-  });
-  const k = Math.min(7, Math.max(3, Math.round(sents.length / 8)));
-  return scored.sort((a, b) => b.sc - a.sc).slice(0, k).sort((a, b) => a.i - b.i).map((x) => '• ' + x.s).join('\n');
+  const tokens = (s) => (s.toLowerCase().match(/[\p{L}\p{N}']+/gu) || []).filter((w) => w.length > 2 && !STOP.has(w));
+  const sents = splitSentences(text.replace(FILLER, '')).map((s) => ({ s, t: tokens(s) })).filter((x) => x.t.length >= 3);
+  if (!sents.length) return 'Not enough clear speech to summarize.';
+  const n = sents.length;
+  // topics: most repeated words and two-word phrases
+  const freq = {}, bi = {};
+  for (const x of sents) { x.t.forEach((w, i) => { freq[w] = (freq[w] || 0) + 1; if (i) { const b = x.t[i - 1] + ' ' + w; bi[b] = (bi[b] || 0) + 1; } }); }
+  const topBi = [];
+  for (const [b] of Object.entries(bi).filter(([, c]) => c >= 2).sort((a, b) => b[1] - a[1])) {
+    const [x, y] = b.split(' '), hit = topBi.findIndex((t) => t.endsWith(' ' + x) || t.startsWith(y + ' '));
+    if (hit >= 0) { const t = topBi[hit]; topBi[hit] = t.endsWith(' ' + x) ? t + ' ' + y : x + ' ' + t; continue; } // science fair + fair project = science fair project
+    if (topBi.length < 3) topBi.push(b);
+  }
+  const used = new Set(topBi.join(' ').split(' '));
+  const topW = Object.entries(freq).filter(([w, c]) => c >= 2 && !used.has(w)).sort((a, b) => b[1] - a[1]).slice(0, 6 - topBi.length).map(([w]) => w);
+  const topics = [...topBi, ...topW];
+  // TextRank: sentences that share ideas with many others matter most
+  const sets = sents.map((x) => new Set(x.t));
+  const W = sents.map(() => new Float32Array(n));
+  for (let i = 0; i < n; i++) for (let j = i + 1; j < n; j++) {
+    let c = 0; for (const w of sets[i]) if (sets[j].has(w)) c++;
+    if (!c) continue;
+    const v = c / (Math.log(sets[i].size + 1) + Math.log(sets[j].size + 1));
+    W[i][j] = W[j][i] = v;
+  }
+  const outW = W.map((r) => r.reduce((a, b) => a + b, 0) || 1);
+  let r = new Float32Array(n).fill(1 / n);
+  for (let it = 0; it < 30; it++) {
+    const nr = new Float32Array(n).fill(0.15 / n);
+    for (let i = 0; i < n; i++) for (let j = 0; j < n; j++) if (W[j][i]) nr[i] += 0.85 * r[j] * W[j][i] / outW[j];
+    r = nr;
+  }
+  const scored = sents.map((x, i) => {
+    const len = x.s.split(' ').length;
+    const lenF = len < 6 ? 0.5 : len > 40 ? 0.7 : 1;
+    const topicF = 1 + 0.15 * x.t.filter((w) => topics.some((t) => t.includes(w))).length;
+    return { i, s: x.s, set: sets[i], sc: r[i] * lenF * topicF * (i < n * 0.1 ? 1.15 : 1) };
+  }).sort((a, b) => b.sc - a.sc);
+  const k = Math.min(7, Math.max(4, Math.round(Math.sqrt(n) * 1.1)));
+  const pick = [];
+  for (const x of scored) {
+    if (pick.length >= k) break;
+    if (pick.some((p) => { let c = 0; for (const w of x.set) if (p.set.has(w)) c++; return c / Math.min(x.set.size, p.set.size) > 0.6; })) continue; // skip repeats
+    pick.push(x);
+  }
+  const points = pick.sort((a, b) => a.i - b.i).map((x) => '• ' + tidySentence(x.s));
+  const words = text.split(/\s+/).filter(Boolean).length;
+  return (topics.length ? 'Topics: ' + topics.join(', ') + '\n\n' : '') + 'Key points:\n' + points.join('\n') + `\n\n(${words} words, about ${Math.max(1, Math.round(words / 150))} min of talking)`;
 }
 async function aiSummary(text) {
   if (!('Summarizer' in self)) return null;
@@ -1552,7 +1613,7 @@ async function summarize(text, title) {
   let out = null;
   try { out = await aiSummary(text); } catch {}
   if (out) { $('#modalSub').textContent = "Key points by Chrome's built-in AI, made on this computer."; $('#modalOut').textContent = out.replace(/^\s*[-*]\s+/gm, '• '); }
-  else { $('#modalSub').textContent = "Quick summary: the most important sentences. (AI summaries need Chrome 138+ on a computer that supports Chrome's built-in AI.)"; $('#modalOut').textContent = quickSummary(text); }
+  else { $('#modalSub').textContent = 'Made on this computer from the most important parts.'; $('#modalOut').textContent = quickSummary(text); }
 }
 async function translateBlock(text, title) {
   if (S.trTo === 'off') { openModal('Pick a language first', '', 'Choose a language in Live captions → Settings → "Translate captions to", then press Translate again.', { copy: false }); return; }
