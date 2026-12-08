@@ -174,15 +174,19 @@ function makeWorker() {
         const old = dl.get(m.file) || { l: 0, t: 0 };
         dl.set(m.file, { l: m.loaded || old.l, t: m.total || old.t });
         let l = 0, t = 0; for (const v of dl.values()) { l += v.l; t += v.t; }
-        if (quietLoad) { if (t > 1e6) setPill(Math.round(l / t * 100)); }
+        if (quietLoad) { if (t > 1e6 && !modelCached) setPill(Math.round(l / t * 100)); }
         else if (t > 1e6) setStatus(modelCached ? `Loading the AI from this computer… ${Math.round(l / t * 100)}%` : `Downloading the AI… ${mb(l)} of ${mb(t)} (only the first time, then it's saved)`, l / t);
         else setStatus('Getting the AI ready…', 0.05);
       }
     } else if (m.type === 'ready') {
       dl.clear(); device = m.device; setPill('ready');
+      try { localStorage.setItem('hearit.ai.' + m.model, '1'); } catch {}
       if (quietLoad) {}
-      else if (m.device === 'webgpu') { setStatus('AI ready · running on your graphics card ✓', 1); hideStatus(1800); }
-      else setStatus('AI ready, but running on your processor (slower). For speed, update Chrome and your graphics driver, and keep "Use graphics card" on.', 1);
+      else if (m.device === 'webgpu') { setStatus('AI ready · running on your graphics card ✓', 1); hideStatus(1500); }
+      else if (!sessionStorage.getItem('hearit.cpuWarned')) {
+        try { sessionStorage.setItem('hearit.cpuWarned', '1'); } catch {}
+        setStatus('AI ready. It is running on your processor, so it may be slower. Updating Chrome and your graphics driver can speed it up.', 1); hideStatus(6000);
+      } else hideStatus();
     } else if (m.id && pending.has(m.id)) {
       const p = pending.get(m.id); pending.delete(m.id);
       if (m.type === 'error') p.rej(new Error(m.message)); else p.res(m);
@@ -227,8 +231,11 @@ async function isCached(model) {
 try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {} // keep the AI saved
 let quietLoad = false, aiPromise = null, aiModel = null;
 function setPill(v) {
-  const p = $('#aiPill'); p.hidden = false;
-  if (v === 'ready') { p.textContent = 'AI ready'; p.className = 'pill ok'; }
+  const p = $('#aiPill');
+  clearTimeout(setPill.t);
+  if (v === 'ready' && p.hidden) return; // loaded quietly from this computer: no badge needed
+  p.hidden = false;
+  if (v === 'ready') { p.textContent = 'AI ready'; p.className = 'pill ok'; setPill.t = setTimeout(() => { p.hidden = true; }, 3000); }
   else if (v === 'fail') { p.textContent = 'AI unavailable'; p.className = 'pill'; }
   else { p.textContent = modelCached ? `Loading AI ${v}%` : `Getting AI ${v}%`; p.className = 'pill'; }
 }
@@ -245,7 +252,7 @@ function ensureAI(model, quiet) {
 }
 async function loadModel(model) {
   modelCached = await isCached(model);
-  if (quietLoad) { setPill(0); return ask({ type: 'load', model, gpu: S.gpu }); }
+  if (quietLoad) { if (!modelCached) setPill(0); return ask({ type: 'load', model, gpu: S.gpu }); }
   setStatus(modelCached ? 'Loading the AI from this computer…' : 'Getting the AI ready…', 0.02);
   return ask({ type: 'load', model, gpu: S.gpu });
 }
@@ -1181,9 +1188,11 @@ if (location.protocol === 'file:') {
 }
 
 bindSettings();
-setTimeout(async () => { // get the AI in the background so it's ready without waiting
-  if ([S.engine, S.dictEngine].includes('auto') || [S.engine, S.dictEngine, S.fileEngine].includes('whisper')) {
-    try { await ensureAI(await resolveModel(S.liveModel, S.lang), true); } catch {}
-  }
-}, 1500);
+setTimeout(async () => { // first visit only: download the AI in the background. After that, nothing loads until you press Start.
+  if (![S.engine, S.dictEngine, S.fileEngine].some((e) => e === 'auto' || e === 'whisper')) return;
+  const model = await resolveModel(S.liveModel, S.lang);
+  let saved = false; try { saved = localStorage.getItem('hearit.ai.' + model) === '1'; } catch {}
+  if (saved || await isCached(model)) return;
+  try { await ensureAI(model, true); } catch {}
+}, 2500);
 renderCaps();
