@@ -752,26 +752,23 @@ $('#fileGo').onclick = async () => {
     const fmodel = await resolveModel(S.fileModel, S.fileLang);
     await loadModel(fmodel);
     const t0 = performance.now();
-    for (let i = 0; i < parts.length; i++) {
-      if (run.stop) break;
-      const [s, e] = parts[i];
-      const eta = i ? Math.round(((performance.now() - t0) / i) * (parts.length - i) / 1000) : null;
-      setStatus(`AI is reading the file… ${Math.round(i / parts.length * 100)}%${eta != null ? ` · about ${clock(eta)} left` : ''}`, i / parts.length);
-      const piece = audio.subarray(s, e);
-      if (rmsOf(piece, 0, piece.length) < 0.002) continue;
-      const r = await transcribe(piece, fmodel, { timestamps: true, language: S.fileLang === 'auto' ? S.lang : S.fileLang });
-      const off = s / SR16;
-      if (r.chunks && r.chunks.length) {
-        for (const c of r.chunks) {
-          const t = clean(c.text, { live: true }); if (!t) continue;
-          const a = (c.timestamp && c.timestamp[0] != null ? c.timestamp[0] : 0) + off;
-          const b = (c.timestamp && c.timestamp[1] != null ? c.timestamp[1] : (e - s) / SR16) + off;
-          addFileLine(a, Math.max(a + 0.5, b), t);
+    const fileLang = S.fileLang === 'auto' ? S.lang : S.fileLang;
+    const quiet = Math.max(0.0004, rmsOf(audio, 0, audio.length) * 0.06); // relative, so quiet recordings still work
+    let wake = null; try { wake = await navigator.wakeLock.request('screen'); } catch {}
+    let lastText = '';
+    try {
+      for (let i = 0; i < parts.length; i++) {
+        if (run.stop) break;
+        const [s, e] = parts[i];
+        const done = s / audio.length, el = (performance.now() - t0) / 1000;
+        const eta = done > 0.02 ? Math.round(el / done * (1 - done)) : null;
+        setStatus(`AI is reading the file… ${Math.round(done * 100)}%${eta != null ? ` · about ${clock(eta)} left` : ''}`, done);
+        for (const ln of await readPiece(audio, s, e, fmodel, fileLang, quiet, run)) {
+          if (ln.t === lastText) continue; // drop repeated lines
+          lastText = ln.t; addFileLine(ln.a, ln.b, ln.t);
         }
-      } else {
-        const t = clean(r.text, { live: true }); if (t) addFileLine(off, e / SR16, t);
       }
-    }
+    } finally { try { wake && wake.release(); } catch {} }
     if (!run.stop) {
       setStatus(`Done · ${fileLines.length} lines`, 1); hideStatus(2500);
       if (!fileLines.length) $('#transcript').innerHTML = '<span class="hint">No speech was heard in this file.</span>';
@@ -782,6 +779,38 @@ $('#fileGo').onclick = async () => {
     fileRun = null; $('#fileGo').disabled = false; $('#fileStop').hidden = true;
   }
 };
+// Reads one piece of a file. Whisper sometimes stops before the piece is over,
+// so this keeps going from where it stopped until the piece is really finished.
+async function readPiece(audio, s, e, model, lang, quiet, run) {
+  const out = [];
+  let start = s;
+  for (let pass = 0; pass < 8 && start < e - SR16 * 0.8 && !run.stop; pass++) {
+    const piece = audio.subarray(start, e), dur = (e - start) / SR16, off = start / SR16;
+    if (rmsOf(piece, 0, piece.length) < quiet) break;
+    let r;
+    try { r = await transcribe(piece, model, { timestamps: true, language: lang }); }
+    catch (err) {
+      if (err.message === 'stopped') throw err;
+      try { r = await transcribe(piece, model, { timestamps: false, language: lang }); }
+      catch (err2) { if (err2.message === 'stopped') throw err2; out.push({ a: off, b: off + dur, t: '[could not read this part]' }); break; }
+    }
+    const chunks = (r.chunks || []).filter((c) => c.text && c.text.trim());
+    if (!chunks.length) { const t = clean(r.text); if (t) out.push({ a: off, b: off + dur, t }); break; }
+    let lastEnd = 0;
+    for (const c of chunks) {
+      const a = c.timestamp && c.timestamp[0] != null ? c.timestamp[0] : lastEnd;
+      let b = c.timestamp && c.timestamp[1] != null ? c.timestamp[1] : null;
+      if (b == null || b <= a) b = Math.min(dur, a + Math.max(1.5, c.text.trim().split(/\s+/).length * 0.35));
+      lastEnd = Math.max(lastEnd, Math.min(b, dur));
+      const t = clean(c.text); if (t) out.push({ a: a + off, b: b + off, t });
+    }
+    if (dur - lastEnd < 1.5) break; // reached the end of this piece
+    const next = start + Math.max(SR16 * 0.5, Math.floor(lastEnd * SR16));
+    if (rmsOf(audio, next, e) < quiet) break; // the rest is silence
+    start = next; // Whisper stopped early: keep reading from there
+  }
+  return out;
+}
 async function fileViaChrome(f, run) {
   const ctx = new AudioContext();
   let ab;
