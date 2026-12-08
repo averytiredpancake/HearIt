@@ -11,7 +11,7 @@
 <link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&family=Atkinson+Hyperlegible:wght@400;700&family=Lexend:wght@500;600&family=Literata:opsz,wght@7..72,600&display=swap" rel="stylesheet">
 <style>
 /*
   VOICE   calm, precise, quietly impressive — a premium device UI, not a game HUD
@@ -68,6 +68,7 @@ nav{display:flex;gap:4px;margin-left:auto;padding:5px;border-radius:999px;backgr
 nav button{position:relative;background:transparent;border:0;padding:9px 18px;border-radius:999px;cursor:pointer;min-height:42px;color:var(--mute);font-weight:500;transition:color .3s var(--ease),background .3s var(--ease)}
 nav button:hover{color:var(--ink)}
 nav button[aria-selected=true]{color:var(--ink);background:rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 4px 18px -6px rgba(124,243,255,.45)}
+#helpBtn{width:42px;padding:0;font-weight:600}
 #installBtn{display:none;margin-left:8px;color:#06121a;background:var(--grad);font-weight:600;box-shadow:0 6px 24px -8px rgba(124,243,255,.7)}
 @media (max-width:760px){nav{margin-left:0;width:100%;justify-content:space-between}nav button{flex:1;padding:9px 8px;font-size:14px}}
 </style>
@@ -83,6 +84,8 @@ nav button[aria-selected=true]{color:var(--ink);background:rgba(255,255,255,.12)
     <button role="tab" data-tab="live" aria-selected="true">Live captions</button>
     <button role="tab" data-tab="file" aria-selected="false">Audio to text</button>
     <button role="tab" data-tab="dict" aria-selected="false">Speech to text</button>
+    <button role="tab" data-tab="lib" aria-selected="false">Library</button>
+    <button id="helpBtn" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
     <button id="installBtn">Install app</button>
   </nav>
 </header>
@@ -132,6 +135,14 @@ h3{font-size:17px}
     max-height:calc(var(--cap-size)*1.32*var(--cap-lines) + .7em);display:flex;flex-direction:column;justify-content:flex-end;
     backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.1);box-shadow:0 20px 50px -20px rgba(0,0,0,.7)}
   .caps:empty{display:none}
+  .caps{font-family:var(--cap-font,inherit);text-shadow:var(--cap-shadow,none)}
+  .caps .orig{display:block;font-size:.55em;opacity:.65;font-weight:500;margin-top:.2em}
+  .caps.has-orig{max-height:calc(var(--cap-size)*1.32*var(--cap-lines) + .7em + var(--cap-size)*.8)}
+  .alert{position:absolute;top:18px;left:50%;transform:translateX(-50%);z-index:3;display:flex;align-items:center;gap:14px;padding:12px 14px 12px 16px;border-radius:20px;min-width:min(92%,420px);
+    background:rgba(255,154,139,.16);border:1px solid rgba(255,154,139,.55);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 0 0 0 rgba(255,154,139,.5);animation:alertPulse 1.2s var(--ease) 3}
+  .alert b{display:block;font-size:18px}.alert span{color:var(--mute);font-size:14px}.alert>div:nth-child(2){flex:1}
+  .alert-ring{width:14px;height:14px;border-radius:50%;background:var(--warm);box-shadow:0 0 18px var(--warm);flex:none}
+  @keyframes alertPulse{0%{box-shadow:0 0 0 0 rgba(255,154,139,.55)}100%{box-shadow:0 0 0 22px rgba(255,154,139,0)}}
   .caps .ph{animation:capIn .6s var(--ease)}
   .caps .interim{opacity:.55}
   @keyframes capIn{from{opacity:0;filter:blur(8px);transform:translateY(6px)}to{opacity:1;filter:none;transform:none}}
@@ -149,6 +160,7 @@ h3{font-size:17px}
           <canvas id="viz"></canvas>
           <div class="idle" id="idle"><div><b>Hear everything.</b>Pick what to listen to, then press Start.<br>Pop out floats captions over any app.</div></div>
           <div class="caps" id="caps"></div>
+          <div class="alert" id="alertBox" hidden><div class="alert-ring"></div><div><b id="alertTitle"></b><span id="alertSub"></span></div><button class="btn" id="alertOk">Got it</button></div>
         </div>
         <div class="controls glass">
           <button class="btn primary big" id="liveStart">Start captions</button>
@@ -159,7 +171,7 @@ h3{font-size:17px}
         </div>
         <div class="card glass" style="margin-top:16px">
           <div class="row" style="justify-content:space-between"><h3>Transcript</h3>
-            <div class="row"><button class="btn" id="histCopy">Copy</button><button class="btn" id="histSave">Save .txt</button><button class="btn" id="histClear">Clear</button></div></div>
+            <div class="row"><button class="btn" id="histSum">Summarize</button><button class="btn" id="histCopy">Copy</button><button class="btn" id="histSave">Save .txt</button><button class="btn" id="histClear">Clear</button></div></div>
           <div class="history" id="history"><span class="hint">Everything captioned is collected here while the app is open.</span></div>
         </div>
       </div>
@@ -196,6 +208,12 @@ h3{font-size:17px}
       .seg button[aria-pressed=true]{background:rgba(255,255,255,.13);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.15)}
       .keybox{padding:14px;border-radius:16px;background:rgba(124,243,255,.05);border:1px solid rgba(124,243,255,.16)}
       hr.soft{border:0;height:1px;background:var(--edge);margin:2px 0}
+      .presets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+      .presets button,.chips button{background:rgba(0,0,0,.25);border:1px solid var(--edge);border-radius:12px;padding:8px 6px;min-height:40px;cursor:pointer;color:var(--ink);font-size:13px;font-weight:500;transition:all .25s var(--ease)}
+      .presets button:hover,.chips button:hover{border-color:var(--edge2)}
+      .chips{display:flex;flex-wrap:wrap;gap:6px}
+      .chips button{padding:7px 12px;color:var(--mute)}
+      .chips button[aria-pressed=true]{color:var(--ink);background:rgba(124,243,255,.12);border-color:rgba(124,243,255,.45)}
       </style>
       <aside class="card glass set" id="liveSettings">
         <h3>Settings</h3>
@@ -238,6 +256,40 @@ h3{font-size:17px}
           <input type="range" id="size" min="16" max="72" step="2"></label>
         <label><span>Lines shown <b id="linesV"></b></span>
           <input type="range" id="lines" min="1" max="8" step="1"></label>
+        <hr class="soft">
+        <label>Translate captions to
+          <select id="trTo">
+            <option value="off">Off · show what's said</option>
+            <option value="en">English</option><option value="es">Spanish</option><option value="fr">French</option>
+            <option value="de">German</option><option value="pt">Portuguese</option><option value="ja">Japanese</option>
+            <option value="ko">Korean</option><option value="zh">Chinese</option><option value="hi">Hindi</option>
+            <option value="ar">Arabic</option><option value="ru">Russian</option><option value="it">Italian</option>
+          </select></label>
+        <label class="check" id="trOrigBox">Also show the original words <input type="checkbox" id="trShowOrig"></label>
+        <p class="hint" id="trHint" hidden></p>
+        <hr class="soft">
+        <label>Caption style
+          <div class="presets" id="presets">
+            <button data-p="classic">Classic</button><button data-p="movie">Movie</button><button data-p="bold">Big &amp; bold</button><button data-p="minimal">Minimal</button>
+          </div></label>
+        <label>Font
+          <select id="capFont">
+            <option value="geist">Modern (Geist)</option><option value="atkinson">Extra clear (Atkinson Hyperlegible)</option>
+            <option value="lexend">Easy reading (Lexend, good for dyslexia)</option><option value="serif">Book (Literata)</option>
+          </select></label>
+        <label class="check">Text outline (readable over any video) <input type="checkbox" id="capOutline"></label>
+        <hr class="soft">
+        <label class="check">Sound alerts <input type="checkbox" id="alerts"></label>
+        <div id="alertBoxSet" class="set" style="gap:12px">
+          <div class="chips" id="alertChips">
+            <button data-a="doorbell">Doorbell / knock</button><button data-a="alarm">Alarms / sirens</button><button data-a="phone">Phone ringing</button>
+            <button data-a="baby">Baby crying</button><button data-a="dog">Dog barking</button><button data-a="glass">Glass breaking</button><button data-a="shout">Shouting</button>
+          </div>
+          <label>Alert me when someone says
+            <input type="text" id="alertName" placeholder="Your name, or several: Sam, Sammy"></label>
+          <label class="check">Also send a computer notification <input type="checkbox" id="alertNotify"></label>
+          <span class="hint">Alerts listen to whatever captions are hearing. For room sounds like a doorbell, use Microphone.</span>
+        </div>
         <details class="adv">
           <summary>More settings</summary>
           <div class="set">
@@ -251,7 +303,7 @@ h3{font-size:17px}
             <label>Caption style
               <select id="theme">
                 <option value="wb">White on dark glass</option><option value="yb">Yellow on dark glass</option>
-                <option value="bw">Dark on white</option><option value="clear">White, see-through</option>
+                <option value="bw">Dark on white</option><option value="clear">White, see-through</option><option value="movie">Movie: white with outline, no box</option>
               </select></label>
             <label>Position
               <select id="pos"><option value="bottom">Bottom</option><option value="top">Top</option></select></label>
@@ -264,7 +316,9 @@ h3{font-size:17px}
             <label class="check">Show sound labels like [music] <input type="checkbox" id="sounds"></label>
             <label class="check">Hide swear words <input type="checkbox" id="mask"></label>
             <label class="check">Use graphics card for Whisper <input type="checkbox" id="gpu"></label>
-            <label>Word fixes and slang, one per line: <i>heard = meant</i>
+            <label>Words to listen for: names, slang, game terms (one per line or commas)
+              <textarea id="words" rows="3" placeholder="Jinwoo, Igris, rizz, Roblox, gyatt"></textarea></label>
+            <label>Word fixes, one per line: <i>heard = meant</i>
               <textarea id="fixes" rows="4" placeholder="rise = rizz&#10;gyat = gyatt&#10;skibbidy = skibidi"></textarea></label>
             <button class="btn" id="resetSet">Reset settings</button>
           </div>
@@ -285,6 +339,13 @@ h3{font-size:17px}
   .transcript{margin-top:12px;display:grid;gap:2px;max-height:60vh;overflow:auto}
   .transcript .ln{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;padding:8px 10px;border-radius:12px;cursor:pointer;transition:background .2s;animation:capIn .5s var(--ease)}
   .transcript .ln:hover{background:rgba(255,255,255,.06)}
+  .transcript .ln .w{transition:color .15s,opacity .15s}
+  .transcript.ra .ln .w{opacity:.45}
+  .transcript.ra .ln.past .w,.transcript.ra .ln .w.done{opacity:1}
+  .transcript.ra .ln .w.cur{opacity:1;color:#06121a;background:var(--grad);border-radius:5px;box-shadow:0 0 14px rgba(124,243,255,.5)}
+  .transcript .ln.now{background:rgba(124,243,255,.07)}
+  .transcript .spk{display:inline-block;font-size:12px;font-weight:600;color:var(--warm);margin-right:8px;letter-spacing:.02em}
+  .transcript .ln .tr{display:block;color:var(--a1);font-size:14px;margin-top:2px}
   .transcript .ln time{color:var(--a1);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:14px;padding-top:2px}
   .transcript.nots .ln{grid-template-columns:minmax(0,1fr)}.transcript.nots time{display:none}
   audio{width:100%;margin-top:14px;border-radius:999px;filter:invert(.9) hue-rotate(180deg) saturate(.6)}
@@ -306,7 +367,7 @@ h3{font-size:17px}
         </div>
         <div class="card glass" style="margin-top:16px">
           <div class="row" style="justify-content:space-between"><h3>Transcript</h3>
-            <div class="row"><button class="btn" id="fCopy">Copy</button><button class="btn" id="fTxt">Save .txt</button><button class="btn" id="fSrt">Save .srt</button></div></div>
+            <div class="row"><button class="btn" id="fSum">Summarize</button><button class="btn" id="fTr">Translate</button><button class="btn" id="fCopy">Copy</button><button class="btn" id="fTxt">.txt</button><button class="btn" id="fSrt">.srt</button><button class="btn" id="fVtt">.vtt</button></div></div>
           <div class="transcript" id="transcript"><span class="hint">Words appear here. Click any line to jump to that moment.</span></div>
         </div>
       </div>
@@ -337,7 +398,9 @@ h3{font-size:17px}
             <option value="pt">Portuguese</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option>
             <option value="hi">Hindi</option><option value="ar">Arabic</option><option value="ru">Russian</option><option value="tl">Tagalog</option></select></label>
         <label class="check">Show timestamps <input type="checkbox" id="fileTs"></label>
-        <p class="hint">Word fixes, slang and the swear filter from Live settings apply here too.</p>
+        <label class="check">Label who's talking (Speaker 1, 2…) <input type="checkbox" id="fileSpk"></label>
+        <label class="check">Read-along: light up words as it plays <input type="checkbox" id="readAlong"></label>
+        <p class="hint">Words to listen for, word fixes and the swear filter from Live settings apply here too. Subtitle files (.srt, .vtt) line up with the original video.</p>
       </aside>
     </div>
   </section>
@@ -361,6 +424,8 @@ h3{font-size:17px}
           <button class="btn primary big" id="dictGo">Start talking</button>
           <button class="btn" id="dCopy">Copy</button>
           <button class="btn" id="dSave">Save .txt</button>
+          <button class="btn" id="dSum">Summarize</button>
+          <button class="btn" id="dTr">Translate</button>
           <button class="btn" id="dUndo">Undo</button>
           <button class="btn" id="dClear">Clear</button>
           <span class="hint" id="dictState" style="margin-left:auto"></span>
@@ -383,7 +448,68 @@ h3{font-size:17px}
       </aside>
     </div>
   </section>
+  <!-- LIBRARY -->
+  <style>
+  .libbar{display:flex;gap:10px;flex-wrap:wrap;align-items:center;padding:10px;border-radius:20px}
+  .libbar input{flex:1;min-width:200px;background:rgba(0,0,0,.25);border:1px solid var(--edge);border-radius:14px;padding:11px 14px;min-height:46px;font-size:16px;color:var(--ink)}
+  .libbar input:focus{outline:none;border-color:rgba(124,243,255,.55);box-shadow:0 0 0 4px rgba(124,243,255,.12)}
+  #libFilter{flex:0 0 auto}#libFilter button{flex:none;padding:9px 14px}
+  .liblist{display:grid;gap:10px;margin-top:14px;max-height:70vh;overflow:auto;padding:2px}
+  .libitem{text-align:left;padding:14px 16px;border-radius:18px;cursor:pointer;transition:transform .25s var(--ease),border-color .25s}
+  .libitem:hover{transform:translateY(-1px);border-color:var(--edge2)}
+  .libitem.on{border-color:rgba(124,243,255,.5);box-shadow:0 0 0 3px rgba(124,243,255,.12)}
+  .libitem b{display:block;font-weight:600;margin-bottom:2px}
+  .libitem .meta{font-size:13px;color:var(--faint)}
+  .libitem p{margin:6px 0 0;color:var(--mute);font-size:14px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+  mark{background:rgba(124,243,255,.25);color:var(--ink);border-radius:4px;padding:0 2px}
+  .tag{font-size:12px;padding:2px 8px;border-radius:999px;background:rgba(255,255,255,.08);border:1px solid var(--edge);margin-right:6px}
+  #libTitle{width:100%;background:transparent;border:0;border-bottom:1px solid var(--edge);font-size:22px;font-weight:600;padding:6px 0 10px;color:var(--ink)}
+  #libTitle:focus{outline:none;border-color:var(--a1)}
+  .libtext{margin-top:12px;max-height:56vh;overflow:auto;white-space:pre-wrap;line-height:1.7;color:var(--ink)}
+  .libtext .lt{color:var(--a1);font-size:13px;font-variant-numeric:tabular-nums;margin-right:8px}
+  .libtext .sp{color:var(--warm);font-weight:600;margin-right:6px}
+  .empty{padding:40px 20px;text-align:center;color:var(--mute)}
+  </style>
+  <section class="tab" id="tab-lib">
+    <div class="grid">
+      <div>
+        <div class="libbar glass">
+          <input type="search" id="libSearch" placeholder="Search everything you've captioned…" aria-label="Search transcripts">
+          <div class="seg" id="libFilter"><button data-k="all" aria-pressed="true">All</button><button data-k="live" aria-pressed="false">Live</button><button data-k="file" aria-pressed="false">Files</button><button data-k="dictation" aria-pressed="false">Speech</button></div>
+        </div>
+        <div class="liblist" id="libList"></div>
+      </div>
+      <aside class="card glass" id="libView">
+        <div class="empty" id="libEmpty">Pick a transcript to open it. Everything you caption, transcribe or dictate is saved here automatically, only on this computer.</div>
+        <div id="libOpen" hidden>
+          <input id="libTitle" aria-label="Title">
+          <div class="hint" id="libMeta" style="margin-top:8px"></div>
+          <div class="row" style="margin-top:12px">
+            <button class="btn" id="libSum">Summarize</button><button class="btn" id="libTr">Translate</button><button class="btn" id="libCopy">Copy</button>
+            <button class="btn" id="libTxt">.txt</button><button class="btn" id="libSrt">.srt</button><button class="btn" id="libVtt">.vtt</button><button class="btn" id="libDel">Delete</button>
+          </div>
+          <div class="libtext" id="libText"></div>
+        </div>
+      </aside>
+    </div>
+  </section>
 </main>
+
+<style>
+.modal{position:fixed;inset:0;z-index:20;display:grid;place-items:center;padding:20px;background:rgba(3,5,10,.55);backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px);animation:rise .3s var(--ease)}
+.modal .box{width:min(640px,100%);max-height:86vh;overflow:auto;padding:24px}
+.modal h3{font-size:22px;margin-bottom:6px}
+.modal .out{white-space:pre-wrap;line-height:1.7;margin:14px 0;color:var(--ink)}
+.keys{display:grid;grid-template-columns:auto 1fr;gap:10px 16px;margin:16px 0;align-items:center}
+</style>
+<div class="modal" id="modal" hidden role="dialog" aria-modal="true">
+  <div class="box glass">
+    <h3 id="modalTitle"></h3>
+    <div class="hint" id="modalSub"></div>
+    <div class="out" id="modalOut"></div>
+    <div class="row"><button class="btn primary" id="modalCopy">Copy</button><button class="btn" id="modalClose">Close</button></div>
+  </div>
+</div>
 
 <style>
 .toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,12px);padding:12px 20px;border-radius:999px;font-weight:500;opacity:0;pointer-events:none;

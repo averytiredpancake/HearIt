@@ -1,5 +1,5 @@
 // Runs the Whisper speech model in the background so the page never freezes.
-import { pipeline, env } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1';
+import { pipeline, env, AutoProcessor, AutoModelForAudioFrameClassification } from 'https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1';
 
 env.allowLocalModels = false;
 
@@ -70,13 +70,42 @@ self.onmessage = async (ev) => {
       const english = m.model.endsWith('.en');
       const o = { return_timestamps: !!m.timestamps };
       if (!english) {
-        o.task = 'transcribe';
+        o.task = m.task === 'translate' ? 'translate' : 'transcribe';
         if (m.language && m.language !== 'auto') o.language = m.language;
       }
       const out = await asr(m.audio, o);
       postMessage({ type: 'result', id: m.id, text: out.text || '', chunks: out.chunks || [] });
+    } else if (m.type === 'diarize') {
+      postMessage({ type: 'result', id: m.id, segments: await diarize(m.audio) });
     }
   } catch (e) {
     postMessage({ type: 'error', id: m.id, message: String(e && e.message || e) });
   }
 };
+
+// Who is talking: pyannote segmentation (small, ~6 MB). Returns [{start, end, speaker}].
+let dz = null;
+async function diarize(audio) {
+  if (!dz) {
+    const id = 'onnx-community/pyannote-segmentation-3.0';
+    dz = {
+      proc: await AutoProcessor.from_pretrained(id),
+      model: await AutoModelForAudioFrameClassification.from_pretrained(id, { dtype: 'fp32', device: 'wasm' }),
+    };
+  }
+  const labels = dz.model.config.id2label || {};
+  const out = [];
+  const win = 16000 * 600; // 10 minutes at a time
+  for (let s = 0; s < audio.length; s += win) {
+    const part = audio.subarray(s, Math.min(audio.length, s + win));
+    const inputs = await dz.proc(part);
+    const { logits } = await dz.model(inputs);
+    const segs = dz.proc.post_process_speaker_diarization(logits, part.length)[0];
+    for (const g of segs) {
+      const name = String(labels[g.id] ?? g.id);
+      if (/no.?speaker/i.test(name)) continue;
+      out.push({ start: g.start + s / 16000, end: g.end + s / 16000, speaker: name.split('+')[0], confidence: g.confidence });
+    }
+  }
+  return out;
+}

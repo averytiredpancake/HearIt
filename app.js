@@ -35,6 +35,9 @@ const DEF = {
   seg: 12, clearAfter: 8, sounds: false, mask: false, gpu: true, fixes: '',
   fileEngine: 'whisper', fileModel: 'auto', fileLang: 'auto', fileTs: true,
   dictEngine: 'auto', cmds: true, capMode: 'words', v: 5,
+  trTo: 'off', trShowOrig: true, capFont: 'geist', capOutline: false, words: '',
+  alerts: false, alertSet: ['doorbell', 'alarm', 'phone', 'baby', 'glass'], alertName: '', alertNotify: false,
+  fileSpk: true, readAlong: true, pipW: 0, pipH: 0,
 };
 let S = { ...DEF };
 try {
@@ -52,7 +55,7 @@ const LABELS = {
 };
 const THEMES = {
   wb: ['#ffffff', 'rgba(0,0,0,.85)'], yb: ['#ffe14d', 'rgba(0,0,0,.9)'],
-  bw: ['#111111', 'rgba(255,255,255,.95)'], clear: ['#ffffff', 'rgba(0,0,0,.35)'],
+  bw: ['#111111', 'rgba(255,255,255,.95)'], clear: ['#ffffff', 'rgba(0,0,0,.35)'], movie: ['#ffffff', 'rgba(0,0,0,0)'],
 };
 
 function bindSettings() {
@@ -105,6 +108,11 @@ function onSettingChanged(key) {
   if (['size', 'lines', 'theme', 'pos'].includes(key)) applyCaptionStyle();
   
   if (key === 'fixes') fixList = null;
+  if (key === 'trTo' || key === 'lang') { showTrHint(); $('#trOrigBox').hidden = S.trTo === 'off'; if (S.trTo !== 'off' && S.trTo !== S.lang) getTranslator(S.lang, S.trTo).catch(() => {}); }
+  if (key === 'capFont' || key === 'capOutline') applyCaptionStyle();
+  if (key === 'alerts') { $('#alertBoxSet').hidden = !S.alerts; if (S.alerts) getClassifier().catch(() => {}); }
+  if (key === 'alertNotify' && S.alertNotify && 'Notification' in window) Notification.requestPermission();
+  if (key === 'readAlong') $('#transcript').classList.toggle('ra', S.readAlong);
   if (key === 'fileTs') $('#transcript').classList.toggle('nots', !S.fileTs);
 }
 function applyCaptionStyle() {
@@ -114,7 +122,10 @@ function applyCaptionStyle() {
     root.style.setProperty('--cap-lines', S.lines);
     root.style.setProperty('--cap-fg', fg);
     root.style.setProperty('--cap-bg', bg);
+    root.style.setProperty('--cap-font', FONTS[S.capFont] || FONTS.geist);
+    root.style.setProperty('--cap-shadow', S.capOutline || S.theme === 'movie' ? OUTLINE : 'none');
   }
+  if (pipWin) pipWin.document.body.style.background = S.theme === 'movie' ? '#000' : 'var(--cap-bg)';
   $('#stage').classList.toggle('top', S.pos === 'top');
   $('#transcript').classList.toggle('nots', !S.fileTs);
 }
@@ -145,8 +156,53 @@ function clean(text, { live = false, sounds = S.sounds } = {}) {
   t = t.replace(/\s+/g, ' ').trim();
   if (live && FAKE.test(t)) return '';
   for (const [re, to] of getFixes()) t = t.replace(re, to);
+  t = applyWordList(t);
   if (S.mask) t = t.replace(SWEARS, (w) => w[0] + '*'.repeat(w.length - 1));
   return t;
+}
+
+/* ---------------- words to listen for ---------------- */
+let wordListCache = null, wordListSrc = null;
+function wordList() {
+  if (wordListSrc === S.words) return wordListCache;
+  wordListSrc = S.words;
+  wordListCache = S.words.split(/[\n,]+/).map((w) => w.trim()).filter((w) => w && w.length < 40).slice(0, 60);
+  return wordListCache;
+}
+function lev(a, b, max) {
+  if (Math.abs(a.length - b.length) > max) return max + 1;
+  let prev = Array.from({ length: b.length + 1 }, (_, i) => i);
+  for (let i = 1; i <= a.length; i++) {
+    const cur = [i]; let best = i;
+    for (let j = 1; j <= b.length; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+      best = Math.min(best, cur[j]);
+    }
+    if (best > max) return max + 1;
+    prev = cur;
+  }
+  return prev[b.length];
+}
+// Snaps near-misses to your words: "jinwu" -> "Jinwoo", "gyat" -> "gyatt". Keeps punctuation.
+function applyWordList(t) {
+  const list = wordList(); if (!list.length || !t) return t;
+  const singles = list.filter((w) => !/[\s-]/.test(w)).map((w) => [w, w.toLowerCase()]);
+  for (const w of list.filter((x) => /[\s-]/.test(x))) {
+    t = t.replace(new RegExp(w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/[\s-]+/g, '[\\s-]+'), 'gi'), w);
+  }
+  return t.replace(/[\p{L}\p{N}']+/gu, (tok) => {
+    const lo = tok.toLowerCase();
+    if (lo.length < 3) return tok;
+    let best = null, bestD = 99;
+    for (const [w, wl] of singles) {
+      if (wl === lo) return w;
+      if (wl[0] !== lo[0] || wl.length < 4) continue;
+      const max = wl.length >= 5 ? 2 : 1;
+      const d = lev(lo, wl, max);
+      if (d <= max && d < bestD) { best = w; bestD = d; }
+    }
+    return best || tok;
+  });
 }
 
 /* ---------------- status bar ---------------- */
@@ -215,6 +271,7 @@ async function gpuInfo() {
   return gpuCache;
 }
 async function resolveModel(m, lang) {
+  if (whisperTask() === 'translate') return (S.gpu && await gpuInfo()) ? 'onnx-community/whisper-small' : 'onnx-community/whisper-base';
   if (m !== 'auto') return m;
   const g = S.gpu ? await gpuInfo() : null;
   const en = !lang || lang === 'en' || lang === 'auto' && S.lang === 'en';
@@ -256,9 +313,9 @@ async function loadModel(model) {
   setStatus(modelCached ? 'Loading the AI from this computer…' : 'Getting the AI ready…', 0.02);
   return ask({ type: 'load', model, gpu: S.gpu });
 }
-function transcribe(audio, model, { timestamps = false, language = 'en' } = {}) {
+function transcribe(audio, model, { timestamps = false, language = 'en', task = 'transcribe' } = {}) {
   const copy = audio.slice();
-  return ask({ type: 'transcribe', audio: copy, model, gpu: S.gpu, timestamps, language }, [copy.buffer]);
+  return ask({ type: 'transcribe', audio: copy, model, gpu: S.gpu, timestamps, language, task }, [copy.buffer]);
 }
 
 /* ---------------- audio capture ---------------- */
@@ -341,11 +398,14 @@ const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
 // track = any audio MediaStreamTrack (computer sound, mic, or a file being played). null = default mic.
 function startChromeRec(track, lang, h) {
   const tag = LANG_TAG[lang] || 'en-US';
-  let stopped = false, cur = null, local = false, netFails = 0;
+  let stopped = false, cur = null, local = false, netFails = 0, noPhrases = false;
   const make = () => {
     const r = new SpeechRec();
     r.continuous = true; r.interimResults = true; r.lang = tag; r.maxAlternatives = 1;
     if (local && 'processLocally' in r) r.processLocally = true;
+    if (!noPhrases && wordList().length && 'phrases' in r && window.SpeechRecognitionPhrase) {
+      try { r.phrases = wordList().map((w) => new SpeechRecognitionPhrase(w, 5)); } catch {}
+    }
     r.onresult = (e) => {
       netFails = 0;
       let int = '';
@@ -358,6 +418,7 @@ function startChromeRec(track, lang, h) {
     };
     r.onerror = (e) => {
       if (e.error === 'no-speech' || e.error === 'aborted') return;
+      if (e.error === 'phrases-not-supported') { noPhrases = true; return; }
       if (e.error === 'network' && netFails++ < 3) return; // retry quietly
       if (local && (e.error === 'language-not-supported' || e.error === 'service-not-allowed')) { local = false; return; }
       stopped = true; h.onError(e.error);
@@ -410,7 +471,7 @@ function chromeLabel(s) {
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 function keyterms() {
   if (S.lang !== 'en') return [];
-  const out = new Set();
+  const out = new Set(wordList().slice(0, 20));
   for (const line of S.fixes.split('\n')) {
     const i = line.indexOf('=');
     const term = (i >= 0 ? line.slice(i + 1).replace(/^>/, '') : line).trim();
@@ -548,7 +609,7 @@ class WhisperStream {
     const cut = endUtt ? Math.min(len, this.lastSpeech + SR16 * 0.3) : len;
     this.busy = true;
     try {
-      const r = await transcribe(seg.get(cut), this.model, { language: this.lang, timestamps: true });
+      const r = await transcribe(seg.get(cut), this.model, { language: this.lang, timestamps: true, task: whisperTask() });
       if (this.stopped) return;
       if (endUtt) { // speaker paused: finish this bit and start fresh
         this.rel.update(this.wordsOf(r), true);
@@ -593,36 +654,99 @@ let capLines = [], capInterim = '', lastShown = 0;
 const historyItems = [];
 let pipWin = null, pipCaps = null;
 
+let capsPaused = false;
 function renderCaps(animateLast = false) {
+  if (capsPaused) return;
   for (const box of [$('#caps'), pipCaps].filter(Boolean)) {
     if (!capLines.length && !capInterim) { box.replaceChildren(); continue; }
     const wrap = document.createElement('div');
-    capLines.forEach((t, i) => {
-      const s = document.createElement('span'); s.textContent = t + ' ';
+    capLines.forEach((c, i) => {
+      const s = document.createElement('span'); s.textContent = c.t + ' ';
       if (animateLast && i === capLines.length - 1) s.className = 'ph';
       wrap.append(s);
     });
+    const lastO = capLines.length && capLines[capLines.length - 1].o;
+    if (lastO && S.trShowOrig) { const o = document.createElement('span'); o.className = 'orig'; o.textContent = lastO; wrap.append(o); }
+    box.classList.toggle('has-orig', !!(lastO && S.trShowOrig));
     if (capInterim) { const s = document.createElement('span'); s.className = 'interim'; s.textContent = capInterim; wrap.append(s); }
     box.replaceChildren(wrap);
   }
   $('#idle').style.opacity = live || capLines.length ? '0' : '1';
 }
 function emit(kind, text) {
+  if (kind === 'final' && text) {
+    checkNameAlert(text);
+    if (trActive()) { trFeed(text); return; }
+  }
+  showPiece(kind, text);
+}
+function showPiece(kind, text, orig) {
   const run = () => {
-    if (kind === 'final') { capLines.push(text); if (capLines.length > 12) capLines.shift(); capInterim = ''; addHistory(text); }
+    if (kind === 'final') { capLines.push({ t: text, o: orig }); if (capLines.length > 12) capLines.shift(); capInterim = ''; addHistory(text, orig); }
     else capInterim = text;
     if (text) lastShown = Date.now();
     renderCaps(kind === 'final');
   };
   if (S.delay > 0) setTimeout(run, S.delay * 1000); else run();
 }
-function addHistory(text) {
+function addHistory(text, orig) {
   const h = $('#history');
   if (!historyItems.length) h.textContent = '';
   const time = new Date();
-  historyItems.push({ time, text });
-  h.append(document.createTextNode(text + ' '));
+  const prev = historyItems[historyItems.length - 1];
+  const para = !!prev && time - prev.time > 2500; // long pause: new paragraph (often a new speaker)
+  historyItems.push({ time, text, orig, para });
+  h.append(document.createTextNode((para ? '\n\n' : '') + text + ' '));
   h.scrollTop = h.scrollHeight;
+}
+
+/* ---------------- translation ---------------- */
+let trObj = null, trKey = '', trWarned = false, trBuf = '', trTimer = null, trChain = Promise.resolve();
+const hasTranslator = () => 'Translator' in self;
+function whisperTask() { // Whisper can translate into English by itself when Chrome's translator isn't there
+  return S.trTo === 'en' && S.lang !== 'en' && !hasTranslator() ? 'translate' : 'transcribe';
+}
+const trActive = () => S.trTo !== 'off' && S.trTo !== S.lang && !(whisperTask() === 'translate' && live && live.ws);
+async function getTranslator(src, dst) {
+  const key = src + '>' + dst;
+  if (trKey === key && trObj) return trObj;
+  if (!hasTranslator()) return null;
+  trKey = key; trObj = null;
+  const av = await Translator.availability({ sourceLanguage: src, targetLanguage: dst });
+  if (av === 'unavailable') return null;
+  trObj = await Translator.create({
+    sourceLanguage: src, targetLanguage: dst,
+    monitor(m) { m.addEventListener('downloadprogress', (e) => { if (e.loaded < 1) setStatus(`Getting the ${dst.toUpperCase()} translator ready… ${Math.round(e.loaded * 100)}% (first time only)`, e.loaded); else hideStatus(800); }); },
+  });
+  return trObj;
+}
+async function translateText(text, src = S.lang, dst = S.trTo) {
+  const t = await getTranslator(src, dst);
+  if (!t) {
+    if (!trWarned) { trWarned = true; setStatus(hasTranslator() ? 'Chrome can\'t translate between those two languages yet.' : 'Translation needs Chrome 138 or newer on a computer. Update Chrome to turn it on.', 0); }
+    return null;
+  }
+  return t.translate(text);
+}
+function trFeed(t) {
+  trBuf += (trBuf ? ' ' : '') + t;
+  clearTimeout(trTimer);
+  if (/[.!?…]["')\]]*$/.test(t) || splitW(trBuf).length > 16) trFlush(); else trTimer = setTimeout(trFlush, 1200);
+}
+function trFlush() {
+  const src = trBuf.trim(); trBuf = ''; clearTimeout(trTimer);
+  if (!src) return;
+  trChain = trChain.then(async () => {
+    let out = null; try { out = await translateText(src); } catch {}
+    showPiece('final', out || src, out ? src : undefined);
+  });
+}
+function showTrHint() {
+  const el = $('#trHint');
+  if (S.trTo === 'off') { el.hidden = true; return; }
+  el.hidden = false;
+  el.textContent = hasTranslator() ? `Set "Language" (More settings) to the language being spoken. Translation runs on this computer.`
+    : (S.trTo === 'en' ? 'Your Chrome has no built-in translator, so the Whisper AI will translate into English itself.' : 'Translation into this language needs Chrome 138 or newer on a computer.');
 }
 setInterval(() => {
   if (S.clearAfter > 0 && (capLines.length || capInterim) && Date.now() - lastShown > S.clearAfter * 1000) {
@@ -668,11 +792,12 @@ async function startLive() {
     return;
   }
   hideStatus();
-  live = { stream, engine, seg: new Buf(), lastSpeech: -1, floor: 0.01, busy: false, ready: false, retries: 0 };
+  live = { histStart: historyItems.length, stream, engine, seg: new Buf(), lastSpeech: -1, floor: 0.01, busy: false, ready: false, retries: 0 };
   stream.getTracks().forEach((t) => t.addEventListener('ended', () => live && live.stream === stream && stopLive()));
   live.cap = await capture(stream, (x, rms) => {
     level = rms;
     if (!live) return;
+    feedAlerts(x);
     if (live.engine === 'deepgram') { if (live.dg) live.dg.push(x); return; }
     if (live.ws) live.ws.push(x, rms);
   });
@@ -752,6 +877,8 @@ function stopLive() {
   const btn = $('#liveStart'); btn.textContent = 'Start captions'; btn.className = 'btn primary'; btn.disabled = false;
   $('#liveState').textContent = ''; level = 0;
   if (capInterim) { capInterim = ''; renderCaps(); }
+  trFlush();
+  setTimeout(() => trChain.then(() => saveLiveSession(l.histStart)), S.delay * 1000 + 300);
 }
 
 async function popOut() {
@@ -760,23 +887,26 @@ async function popOut() {
     toast('Pop-out needs Chrome or Edge on a computer. Try Full screen instead.', 5000); return;
   }
   try {
-    pipWin = await documentPictureInPicture.requestWindow({ width: 760, height: Math.round(S.size * 1.3 * S.lines + 50) });
+    pipWin = await documentPictureInPicture.requestWindow({ width: S.pipW || 760, height: S.pipH || Math.round(S.size * 1.32 * S.lines + 50) });
   } catch (e) { toast('Could not pop out: ' + e.message); return; }
   const d = pipWin.document;
   const link = d.createElement('link'); link.rel = 'stylesheet';
-  link.href = 'https://fonts.googleapis.com/css2?family=Geist:wght@600&display=swap';
+  link.href = 'https://fonts.googleapis.com/css2?family=Geist:wght@600&family=Atkinson+Hyperlegible:wght@700&family=Lexend:wght@600&family=Literata:opsz,wght@7..72,600&display=swap';
   const st = d.createElement('style');
   st.textContent = `html,body{margin:0;height:100%;background:var(--cap-bg);overflow:hidden}
-  .caps{box-sizing:border-box;height:100%;color:var(--cap-fg);font:600 var(--cap-size)/1.32 "Geist",system-ui,sans-serif;letter-spacing:-.01em;
+  .caps{box-sizing:border-box;height:100%;color:var(--cap-fg);font:600 var(--cap-size)/1.32 var(--cap-font);letter-spacing:-.01em;text-shadow:var(--cap-shadow);
   padding:.3em .6em;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
   .interim{opacity:.55}.ph{animation:capIn .6s cubic-bezier(.22,1,.36,1)}
   @keyframes capIn{from{opacity:0;filter:blur(8px);transform:translateY(6px)}to{opacity:1;filter:none;transform:none}}
-  .caps:empty::before{content:"Listening…";opacity:.45}`;
+  .caps:empty::before{content:"Listening…";opacity:.45}
+  .orig{display:block;font-size:.55em;opacity:.65;font-weight:500}`;
   d.head.append(link, st);
   pipCaps = d.createElement('div'); pipCaps.className = 'caps'; d.body.append(pipCaps);
+  pipControls(d);
+  pipWin.addEventListener('resize', () => { if (!pipWin) return; S.pipW = pipWin.innerWidth; S.pipH = pipWin.innerHeight; save(); });
   applyCaptionStyle(); renderCaps();
   $('#popBtn').textContent = 'Close pop-out';
-  pipWin.addEventListener('pagehide', () => { pipWin = null; pipCaps = null; $('#popBtn').textContent = 'Pop out captions'; });
+  pipWin.addEventListener('pagehide', () => { pipWin = null; pipCaps = null; pipAlert = null; capsPaused = false; $('#popBtn').textContent = 'Pop out captions'; });
 }
 
 $('#liveStart').onclick = startLive;
@@ -833,26 +963,22 @@ function splitAudio(a, max = 28) {
 function addFileLine(start, end, text) {
   const box = $('#transcript');
   if (!fileLines.length) box.textContent = '';
-  fileLines.push({ start, end, text });
-  const ln = document.createElement('div'); ln.className = 'ln';
-  const tm = document.createElement('time'); tm.textContent = clock(start);
-  const sp = document.createElement('span'); sp.textContent = text;
-  ln.append(tm, sp);
-  ln.onclick = () => { const p = $('#player'); p.currentTime = start; p.play().catch(() => {}); };
-  box.append(ln); box.scrollTop = box.scrollHeight;
+  const l = { start, end, text };
+  fileLines.push(l);
+  box.append(renderFileLine(l)); box.scrollTop = box.scrollHeight;
 }
 $('#fileGo').onclick = async () => {
   if (!fileObj || fileRun) return;
   if (S.fileEngine === 'deepgram' && needKey()) return;
   if (S.fileEngine === 'whisper' && live && live.engine === 'whisper') { toast('Stop live captions first. Both use the same speech model.'); return; }
-  fileLines = []; $('#transcript').innerHTML = '<span class="hint">Working…</span>';
+  fileLines = []; fileSessionId = null; raIdx = -1; $('#transcript').innerHTML = '<span class="hint">Working…</span>';
   const run = (fileRun = { stop: false });
   $('#fileGo').disabled = true; $('#fileStop').hidden = false;
   try {
     setStatus('Reading the audio file…', 0.02);
-    if (S.fileEngine === 'browser' && SpeechRec) { await fileViaChrome(fileObj, run); return; }
+    if (S.fileEngine === 'browser' && SpeechRec) { await fileViaChrome(fileObj, run); await finishFile(run, null); return; }
     const audio = await decodeFile(fileObj);
-    if (S.fileEngine === 'deepgram') { await fileViaDeepgram(audio, run); return; }
+    if (S.fileEngine === 'deepgram') { await fileViaDeepgram(audio, run); await finishFile(run, audio); return; }
     const parts = splitAudio(audio);
     const fmodel = await resolveModel(S.fileModel, S.fileLang);
     await ensureAI(fmodel, false);
@@ -876,6 +1002,7 @@ $('#fileGo').onclick = async () => {
     } finally { try { wake && wake.release(); } catch {} }
     if (!run.stop) {
       setStatus(`Done · ${fileLines.length} lines`, 1); hideStatus(2500);
+      await finishFile(run, audio);
       if (!fileLines.length) $('#transcript').innerHTML = '<span class="hint">No words were found. If this is a song, loud music can drown out the singing. Try AI size "Large Turbo" in File settings.</span>';
     }
   } catch (e) {
@@ -980,22 +1107,15 @@ async function fileViaDeepgram(audio, run) {
 $('#fileStop').onclick = () => {
   if (!fileRun) return;
   fileRun.stop = true;
+  setTimeout(() => { if (fileLines.length && fileSessionId == null) finishFile({ stop: true }, null); }, 500);
   if (fileRun.dg) fileRun.dg.close(); else if (fileRun.stopAudio) fileRun.stopAudio(); else resetWorker();
   setStatus('Stopped. What was done so far is kept below.', 0); hideStatus(3000);
 };
-const fileText = () => fileLines.map((l) => (S.fileTs ? `[${clock(l.start)}] ` : '') + l.text).join('\n');
+const fileText = () => sessToTxt({ kind: S.fileTs ? 'file' : 'x', lines: fileLines.map((l) => ({ a: l.start, t: l.text, s: l.spk, tr: l.tr })) });
 const baseName = () => (fileObj ? fileObj.name.replace(/\.[^.]+$/, '') : 'transcript');
 $('#fCopy').onclick = () => fileLines.length ? copyText(fileText()) : toast('No transcript yet.');
 $('#fTxt').onclick = () => fileLines.length ? download(baseName() + '.txt', fileText()) : toast('No transcript yet.');
-$('#fSrt').onclick = () => fileLines.length
-  ? download(baseName() + '.srt', fileLines.map((l, i) => `${i + 1}\n${srtTime(l.start)} --> ${srtTime(l.end)}\n${l.text}\n`).join('\n'))
-  : toast('No transcript yet.');
-$('#player').addEventListener('timeupdate', () => {
-  const t = $('#player').currentTime;
-  document.querySelectorAll('#transcript .ln').forEach((el, i) => {
-    const l = fileLines[i]; el.style.background = l && t >= l.start && t < l.end ? 'var(--panel2)' : '';
-  });
-});
+$('#fSrt').onclick = () => fileLines.length ? download(baseName() + '.srt', toSrt(fileNorm())) : toast('No transcript yet.');
 
 /* ---------------- SPEECH TO TEXT (dictation) ---------------- */
 const ta = $('#dictText');
@@ -1033,8 +1153,10 @@ function undo() {
   if (!undoStack.length) { toast('Nothing to undo.'); return; }
   ta.value = undoStack.pop(); ta.dispatchEvent(new Event('input'));
 }
+let dictSessionId = null, dictStartVal = '';
 async function startDict() {
   if (dict) return stopDict();
+  dictStartVal = ta.value;
   const btn = $('#dictGo');
   if (S.dictEngine === 'deepgram') {
     if (needKey()) return;
@@ -1062,7 +1184,7 @@ async function startDict() {
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch { setStatus('Microphone permission was blocked. Click the icon left of the web address and allow the microphone.', 0); return; }
     const me = (dict = { stream, rel: new Releaser(insertText) });
-    me.cap = await capture(stream, (x, rms) => { level = rms; if (me.ws) me.ws.push(x, rms); });
+    me.cap = await capture(stream, (x, rms) => { level = rms; feedAlerts(x); if (me.ws) me.ws.push(x, rms); });
     if (S.dictEngine === 'auto') {
       const model = await resolveModel(S.liveModel, S.lang);
       ensureAI(model, true).then(() => {
@@ -1101,7 +1223,16 @@ async function startDict() {
   }
   btn.textContent = 'Stop'; btn.className = 'btn stop';
 }
+function saveDict() {
+  setTimeout(async () => {
+    if (!ta.value.trim() || ta.value === dictStartVal) return;
+    const o = { kind: 'dictation', title: 'Speech to text · ' + nice(Date.now()), text: ta.value };
+    if (dictSessionId != null) o.id = dictSessionId;
+    dictSessionId = await saveSession(o);
+  }, 1500);
+}
 async function stopDict() {
+  if (dict) saveDict();
   const d = dict; dict = null;
   const btn = $('#dictGo'); btn.textContent = 'Start talking'; btn.className = 'btn primary';
   $('#dictInterim').textContent = ''; $('#dictState').textContent = '';
@@ -1164,6 +1295,454 @@ let level = 0;
   requestAnimationFrame(frame);
 }
 
+/* ================= SOUND ALERTS ================= */
+const YAMNET = 'https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite';
+const MP = 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-audio@1.3.0';
+const ALERTS = {
+  doorbell: { title: 'Doorbell or knock', re: /doorbell|ding-dong|knock/i },
+  alarm: { title: 'Alarm or siren', re: /alarm|siren|smoke detector|buzzer/i },
+  phone: { title: 'Phone ringing', re: /telephone|ringtone/i },
+  baby: { title: 'Baby crying', re: /baby cry|infant cry/i },
+  dog: { title: 'Dog barking', re: /^dog$|^bark$|bow-wow|^howl$|^yip$/i },
+  glass: { title: 'Glass breaking', re: /^glass$|shatter|^breaking$/i },
+  shout: { title: 'Someone shouting', re: /^shout$|^yell$|screaming/i },
+};
+let clf = null, clfP = null, alertN = 0;
+const alertBuf = new Float32Array(SR16), alertLast = {};
+function getClassifier() {
+  if (clfP) return clfP;
+  clfP = (async () => {
+    const mp = await import(MP + '/audio_bundle.mjs');
+    const fs = await mp.FilesetResolver.forAudioTasks(MP + '/wasm');
+    clf = await mp.AudioClassifier.createFromOptions(fs, { baseOptions: { modelAssetPath: YAMNET }, maxResults: 8, scoreThreshold: 0.12 });
+    return clf;
+  })();
+  clfP.catch(() => { clfP = null; });
+  return clfP;
+}
+function feedAlerts(x) {
+  if (!S.alerts || !x || !x.length) return;
+  if (!clf) { getClassifier().catch(() => {}); return; }
+  let i = 0;
+  while (i < x.length) {
+    const n = Math.min(x.length - i, SR16 - alertN);
+    alertBuf.set(x.subarray(i, i + n), alertN); alertN += n; i += n;
+    if (alertN === SR16) { alertN = 0; classifyNow(alertBuf.slice()); }
+  }
+}
+function classifyNow(a) {
+  if (rmsOf(a, 0, a.length) < 0.004) return; // silence
+  let res; try { res = clf.classify(a, SR16); } catch { return; }
+  const best = {};
+  for (const r of res || []) {
+    for (const c of (r.classifications && r.classifications[0] && r.classifications[0].categories) || []) {
+      const name = c.categoryName || c.displayName || '';
+      for (const [k, g] of Object.entries(ALERTS)) if (S.alertSet.includes(k) && g.re.test(name) && c.score > (best[k] || 0)) best[k] = c.score;
+    }
+  }
+  for (const [k, sc] of Object.entries(best)) if (sc >= 0.3) fireAlert(k, ALERTS[k].title, `Heard just now · ${Math.round(sc * 100)}% sure`);
+}
+const escRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+function checkNameAlert(t) {
+  if (!S.alerts || !S.alertName.trim()) return;
+  for (const n of S.alertName.split(',').map((s) => s.trim()).filter(Boolean)) {
+    if (new RegExp(`(^|[^\\p{L}])${escRe(n)}([^\\p{L}]|$)`, 'iu').test(t)) { fireAlert('name', `Someone said "${n}"`, `"${t}"`); return; }
+  }
+}
+let titleFlash = null;
+function fireAlert(k, title, sub) {
+  const now = Date.now();
+  if (alertLast[k] && now - alertLast[k] < 8000) return;
+  alertLast[k] = now;
+  $('#alertTitle').textContent = title; $('#alertSub').textContent = sub;
+  const b = $('#alertBox'); b.hidden = false; b.style.animation = 'none'; void b.offsetHeight; b.style.animation = '';
+  clearTimeout(fireAlert.t); fireAlert.t = setTimeout(() => { b.hidden = true; if (pipAlert) pipAlert.hidden = true; }, 12000);
+  if (pipAlert) { pipAlert.textContent = title; pipAlert.hidden = false; }
+  if (S.alertNotify && 'Notification' in window && Notification.permission === 'granted' && (document.hidden || !document.hasFocus())) {
+    try { new Notification(title, { body: sub, icon: 'icon-192.png', tag: 'hearit-' + k }); } catch {}
+  }
+  clearInterval(titleFlash); let n = 0; const base = 'HearIt Captions';
+  titleFlash = setInterval(() => { document.title = n++ % 2 ? base : '🔔 ' + title; if (n > 12) { clearInterval(titleFlash); document.title = base; } }, 700);
+  addHistoryNote('[' + title + ']');
+}
+function addHistoryNote(t) {
+  const h = $('#history'); if (!historyItems.length) h.textContent = '';
+  historyItems.push({ time: new Date(), text: t, note: true });
+  h.append(document.createTextNode('\n' + t + '\n')); h.scrollTop = h.scrollHeight;
+}
+
+/* ================= LIBRARY (saved on this computer) ================= */
+const DB = {
+  p: null,
+  open() {
+    if (this.p) return this.p;
+    this.p = new Promise((res, rej) => {
+      const r = indexedDB.open('hearit', 1);
+      r.onupgradeneeded = () => r.result.createObjectStore('sessions', { keyPath: 'id', autoIncrement: true });
+      r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
+    });
+    return this.p;
+  },
+  async run(mode, fn) {
+    const db = await this.open();
+    return new Promise((res, rej) => {
+      const t = db.transaction('sessions', mode); const req = fn(t.objectStore('sessions'));
+      t.oncomplete = () => res(req && req.result); t.onerror = () => rej(t.error);
+    });
+  },
+  all() { return this.run('readonly', (s) => s.getAll()); },
+  put(o) { return this.run('readwrite', (s) => s.put(o)); },
+  del(id) { return this.run('readwrite', (s) => s.delete(id)); },
+};
+const sessText = (x) => x.text != null ? x.text : (x.lines || []).map((l) => l.t).join(' ');
+async function saveSession(o) {
+  try {
+    o.created = o.created || Date.now(); o.text = o.text != null ? o.text : sessText(o);
+    const id = await DB.put(o); o.id = id;
+    if ($('#tab-lib').classList.contains('on')) renderLib();
+    return id;
+  } catch { return null; }
+}
+const nice = (ms) => new Date(ms).toLocaleString([], { month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+function saveLiveSession(start) {
+  const items = historyItems.slice(start).filter((h) => !h.note);
+  if (!items.length) return;
+  const t0 = items[0].time.getTime();
+  const lines = items.map((h, i) => {
+    const a = (h.time.getTime() - t0) / 1000, nx = items[i + 1];
+    return { a, b: nx ? Math.max(a + 0.4, (nx.time.getTime() - t0) / 1000) : a + 2.5, t: h.text, o: h.orig, p: h.para };
+  });
+  saveSession({ kind: 'live', title: 'Live captions · ' + nice(t0), lines, created: t0 });
+}
+let libKind = 'all', libSel = null, libDelArm = 0;
+async function renderLib() {
+  let items = [];
+  try { items = (await DB.all()).sort((a, b) => b.created - a.created); } catch {}
+  const q = $('#libSearch').value.trim().toLowerCase();
+  const list = $('#libList'); list.replaceChildren();
+  const shown = items.filter((x) => (libKind === 'all' || x.kind === libKind) && (!q || (x.title + ' ' + x.text).toLowerCase().includes(q)));
+  if (!shown.length) {
+    const d = document.createElement('div'); d.className = 'empty glass';
+    d.textContent = items.length ? 'Nothing matches that search.' : 'Nothing saved yet. Your live captions, files and speech-to-text will show up here automatically.';
+    list.append(d); return;
+  }
+  for (const x of shown) {
+    const b = document.createElement('button'); b.className = 'libitem glass' + (libSel && libSel.id === x.id ? ' on' : '');
+    const t = document.createElement('b'); t.textContent = x.title;
+    const m = document.createElement('div'); m.className = 'meta';
+    const tag = document.createElement('span'); tag.className = 'tag'; tag.textContent = { live: 'Live', file: 'File', dictation: 'Speech' }[x.kind] || x.kind;
+    m.append(tag, `${nice(x.created)} · ${splitW(x.text).length} words`);
+    const p = document.createElement('p');
+    const i = q ? x.text.toLowerCase().indexOf(q) : -1;
+    if (i >= 0) {
+      const s = Math.max(0, i - 60), mk = document.createElement('mark'); mk.textContent = x.text.slice(i, i + q.length);
+      p.append((s ? '…' : '') + x.text.slice(s, i), mk, x.text.slice(i + q.length, i + q.length + 140));
+    } else p.textContent = x.text.slice(0, 220);
+    b.append(t, m, p);
+    b.onclick = () => { libSel = x; openLib(x); renderLib(); };
+    list.append(b);
+  }
+}
+const normLines = (x) => (x.lines || []).filter((l) => l.a != null);
+function openLib(x) {
+  $('#libEmpty').hidden = true; $('#libOpen').hidden = false;
+  $('#libTitle').value = x.title;
+  $('#libMeta').textContent = `${{ live: 'Live captions', file: 'Audio file', dictation: 'Speech to text' }[x.kind]} · ${nice(x.created)} · ${splitW(x.text).length} words`;
+  const box = $('#libText'); box.replaceChildren();
+  if (x.lines && x.lines.length) {
+    let lastS = null;
+    x.lines.forEach((l) => {
+      const row = document.createElement('div');
+      if (l.p) row.style.marginTop = '12px';
+      if (l.a != null && x.kind === 'file') { const tm = document.createElement('span'); tm.className = 'lt'; tm.textContent = clock(l.a); row.append(tm); }
+      if (l.s && l.s !== lastS) { const sp = document.createElement('span'); sp.className = 'sp'; sp.textContent = l.s + ':'; row.append(sp); }
+      lastS = l.s || lastS;
+      row.append(l.t);
+      if (l.tr) { const tr = document.createElement('div'); tr.style.color = 'var(--a1)'; tr.textContent = l.tr; row.append(tr); }
+      box.append(row);
+    });
+  } else box.textContent = x.text;
+  const timed = normLines(x).length > 0;
+  $('#libSrt').hidden = $('#libVtt').hidden = !timed;
+  $('#libDel').textContent = 'Delete'; libDelArm = 0;
+}
+const libName = (x) => (x.title || 'transcript').replace(/[^\p{L}\p{N} ._-]+/gu, ' ').trim().slice(0, 60) || 'transcript';
+function sessToTxt(x) {
+  if (!x.lines || !x.lines.length) return x.text;
+  let lastS = null;
+  return x.lines.map((l) => {
+    const sp = l.s && l.s !== lastS ? `${l.s}: ` : ''; lastS = l.s || lastS;
+    return (l.p ? '\n' : '') + (x.kind === 'file' && l.a != null ? `[${clock(l.a)}] ` : '') + sp + l.t + (l.tr ? `\n    ${l.tr}` : '');
+  }).join('\n');
+}
+const vttTime = (s) => srtTime(s).replace(',', '.');
+const toSrt = (lines) => lines.map((l, i) => `${i + 1}\n${srtTime(l.a)} --> ${srtTime(l.b)}\n${l.s ? l.s + ': ' : ''}${l.t}\n`).join('\n');
+const toVtt = (lines) => 'WEBVTT\n\n' + lines.map((l) => `${vttTime(l.a)} --> ${vttTime(l.b)}\n${l.s ? `<v ${l.s}>` : ''}${l.t}\n`).join('\n');
+
+/* ================= SUMMARIES ================= */
+function openModal(title, sub, out, { copy = true } = {}) {
+  $('#modalTitle').textContent = title; $('#modalSub').textContent = sub || '';
+  const o = $('#modalOut'); if (typeof out === 'string') o.textContent = out; else { o.replaceChildren(); if (out) o.append(out); }
+  $('#modalCopy').hidden = !copy; $('#modal').hidden = false; $('#modalClose').focus();
+}
+function closeModal() { $('#modal').hidden = true; }
+const STOP = new Set('the a an and or but of to in on for with is are was were be been being it its this that these those i me you he she we they him her them my your our their at as by from so not no have has had do does did just like yeah um uh oh okay ok really very can could would should will there here what when where who how all some any if then than also get got going go know think right well'.split(' '));
+function quickSummary(text) {
+  const sents = (text.replace(/\s+/g, ' ').match(/[^.!?]+[.!?]+|[^.!?]+$/g) || [text]).map((s) => s.trim()).filter((s) => splitW(s).length > 3);
+  if (sents.length <= 4) return sents.map((s) => '• ' + s).join('\n');
+  const freq = {};
+  for (const w of text.toLowerCase().match(/[\p{L}']+/gu) || []) if (!STOP.has(w) && w.length > 2) freq[w] = (freq[w] || 0) + 1;
+  const scored = sents.map((s, i) => {
+    const ws = s.toLowerCase().match(/[\p{L}']+/gu) || [];
+    return { s, i, sc: ws.reduce((a, w) => a + (freq[w] || 0), 0) / Math.max(5, ws.length) };
+  });
+  const k = Math.min(7, Math.max(3, Math.round(sents.length / 8)));
+  return scored.sort((a, b) => b.sc - a.sc).slice(0, k).sort((a, b) => a.i - b.i).map((x) => '• ' + x.s).join('\n');
+}
+async function aiSummary(text) {
+  if (!('Summarizer' in self)) return null;
+  const av = await Summarizer.availability();
+  if (av === 'unavailable') return null;
+  const sm = await Summarizer.create({
+    type: 'key-points', format: 'plain-text', length: 'medium',
+    sharedContext: 'This is a transcript of spoken audio captured by a live captions app. It may have small mistakes.',
+    monitor(m) { m.addEventListener('downloadprogress', (e) => { $('#modalSub').textContent = `Downloading Chrome's built-in AI… ${Math.round(e.loaded * 100)}% (first time only)`; }); },
+  });
+  try {
+    if (text.length <= 9000) return await sm.summarize(text);
+    const parts = [];
+    for (let i = 0; i < text.length && parts.length < 8; i += 9000) parts.push(await sm.summarize(text.slice(i, i + 9000)));
+    return parts.length > 1 ? await sm.summarize(parts.join('\n')) : parts[0];
+  } finally { try { sm.destroy(); } catch {} }
+}
+async function summarize(text, title) {
+  text = (text || '').trim();
+  if (splitW(text).length < 25) { toast('Not enough words to summarize yet.'); return; }
+  openModal(title || 'Summary', 'Summarizing…', '');
+  let out = null;
+  try { out = await aiSummary(text); } catch {}
+  if (out) { $('#modalSub').textContent = "Key points by Chrome's built-in AI, made on this computer."; $('#modalOut').textContent = out.replace(/^\s*[-*]\s+/gm, '• '); }
+  else { $('#modalSub').textContent = "Quick summary: the most important sentences. (AI summaries need Chrome 138+ on a computer that supports Chrome's built-in AI.)"; $('#modalOut').textContent = quickSummary(text); }
+}
+async function translateBlock(text, title) {
+  if (S.trTo === 'off') { openModal('Pick a language first', '', 'Choose a language in Live captions → Settings → "Translate captions to", then press Translate again.', { copy: false }); return; }
+  openModal(title || 'Translation', 'Translating…', '');
+  try {
+    const parts = text.match(/[^.!?\n]+[.!?]*\s*|\n+/g) || [text];
+    let out = '';
+    for (let i = 0; i < parts.length; i += 6) {
+      const chunk = parts.slice(i, i + 6).join('');
+      const t = await translateText(chunk); if (t == null) throw new Error('none');
+      out += t + ' '; $('#modalOut').textContent = out;
+    }
+    $('#modalSub').textContent = `Translated to ${$('#trTo').selectedOptions[0].textContent}, on this computer.`;
+  } catch {
+    $('#modalSub').textContent = '';
+    $('#modalOut').textContent = hasTranslator() ? "Chrome can't translate between those languages yet. Check \"Language\" in More settings matches what was spoken." : 'Translation needs Chrome 138 or newer on a computer. Update Chrome to use it.';
+  }
+}
+
+/* ================= FILES: read-along, speakers, exports ================= */
+let fileSessionId = null;
+function renderFileLine(l) {
+  const ln = document.createElement('div'); ln.className = 'ln';
+  const tm = document.createElement('time'); tm.textContent = clock(l.start);
+  const body = document.createElement('span');
+  l.words = [];
+  for (const w of splitW(l.text)) { const s = document.createElement('span'); s.className = 'w'; s.textContent = w; body.append(s, ' '); l.words.push(s); }
+  l.weights = l.words.map((s) => s.textContent.length + 1);
+  ln.append(tm, body);
+  ln.onclick = () => { const p = $('#player'); p.currentTime = l.start + 0.01; p.play().catch(() => {}); };
+  l.el = ln; l.body = body;
+  return ln;
+}
+let raIdx = -1, raWord = -1;
+function raUpdate() {
+  const p = $('#player'), t = p.currentTime;
+  let idx = -1;
+  for (let i = 0; i < fileLines.length; i++) { if (t >= fileLines[i].start && t < fileLines[i].end) { idx = i; break; } if (fileLines[i].start > t) break; }
+  if (idx !== raIdx) {
+    fileLines.forEach((l, i) => { if (!l.el) return; l.el.classList.toggle('past', l.end <= t); l.el.classList.toggle('now', i === idx); if (i !== idx) l.words.forEach((w) => w.classList.remove('cur', 'done')); });
+    raIdx = idx; raWord = -1;
+    if (idx >= 0 && S.readAlong && !p.paused) {
+      const box = $('#transcript'), el = fileLines[idx].el;
+      const top = el.offsetTop - box.offsetTop - box.clientHeight * 0.35;
+      box.scrollTo({ top, behavior: 'smooth' });
+    }
+  }
+  if (idx >= 0) {
+    const l = fileLines[idx], tot = l.weights.reduce((a, b) => a + b, 0);
+    const f = Math.min(0.999, (t - l.start) / Math.max(0.2, l.end - l.start)) * tot;
+    let acc = 0, wi = 0; for (; wi < l.weights.length; wi++) { acc += l.weights[wi]; if (acc > f) break; }
+    if (wi !== raWord) { l.words.forEach((w, j) => { w.classList.toggle('done', j < wi); w.classList.toggle('cur', j === wi); }); raWord = wi; }
+  }
+}
+function raLoop() { raUpdate(); const p = $('#player'); if (!p.paused && !p.ended) requestAnimationFrame(raLoop); }
+function labelSpeakers(segs) {
+  const order = new Map();
+  for (const l of fileLines) {
+    let best = null, bestO = 0;
+    for (const g of segs) { const o = Math.min(l.end, g.end) - Math.max(l.start, g.start); if (o > bestO) { bestO = o; best = g.speaker; } }
+    if (best != null && !order.has(best)) order.set(best, 'Speaker ' + (order.size + 1));
+    l.spk = best != null ? order.get(best) : null;
+  }
+  if (order.size < 2) { fileLines.forEach((l) => { l.spk = null; }); return 0; }
+  let last = null;
+  for (const l of fileLines) {
+    if (l.spk && l.spk !== last && l.body) { const s = document.createElement('span'); s.className = 'spk'; s.textContent = l.spk; l.body.prepend(s); }
+    last = l.spk || last;
+  }
+  return order.size;
+}
+async function finishFile(run, audio) {
+  if (!fileLines.length) return;
+  if (S.fileSpk && !run.stop && fileLines.length > 1) {
+    try {
+      setStatus('Finding who is talking…', 0.99);
+      audio = audio || await decodeFile(fileObj);
+      const copy = audio.slice();
+      const r = await ask({ type: 'diarize', audio: copy }, [copy.buffer]);
+      const n = labelSpeakers(r.segments || []);
+      setStatus(n ? `Done · ${fileLines.length} lines · ${n} speakers` : `Done · ${fileLines.length} lines`, 1); hideStatus(3000);
+    } catch { hideStatus(); }
+  }
+  fileSessionId = await saveSession({ kind: 'file', title: fileObj ? fileObj.name : 'Audio file', lines: fileLines.map((l) => ({ a: l.start, b: l.end, t: l.text, s: l.spk || undefined, tr: l.tr })) });
+}
+const fileNorm = () => fileLines.map((l) => ({ a: l.start, b: l.end, t: l.text, s: l.spk }));
+
+/* ================= POP-OUT controls + caption styles ================= */
+let pipAlert = null;
+const FONTS = { geist: '"Geist",system-ui,sans-serif', atkinson: '"Atkinson Hyperlegible",system-ui,sans-serif', lexend: '"Lexend",system-ui,sans-serif', serif: '"Literata",Georgia,serif' };
+const OUTLINE = '0 0 2px #000,0 0 2px #000,0 0 4px #000,1px 1px 2px #000,-1px -1px 2px #000,0 2px 10px rgba(0,0,0,.85)';
+const PRESETS = {
+  classic: { theme: 'wb', size: 34, lines: 3, capFont: 'geist', capOutline: false },
+  movie: { theme: 'movie', size: 40, lines: 2, capFont: 'geist', capOutline: true },
+  bold: { theme: 'yb', size: 56, lines: 2, capFont: 'atkinson', capOutline: false },
+  minimal: { theme: 'clear', size: 26, lines: 2, capFont: 'lexend', capOutline: false },
+};
+function applyPreset(name) {
+  Object.assign(S, PRESETS[name]); save();
+  for (const k of Object.keys(PRESETS[name])) {
+    const el = document.getElementById(k); if (!el) continue;
+    if (el.type === 'checkbox') el.checked = !!S[k]; else { el.value = S[k]; el.dispatchEvent(new Event('input')); }
+  }
+  applyCaptionStyle();
+  if (!capLines.length) { capLines = [{ t: 'This is how your captions will look.' }]; renderCaps(true); lastShown = Date.now(); }
+  toast(`Style: ${name === 'bold' ? 'Big & bold' : name[0].toUpperCase() + name.slice(1)}`);
+}
+function pipControls(d) {
+  const st = d.createElement('style');
+  st.textContent = `.bar{position:fixed;top:6px;right:6px;display:flex;gap:4px;opacity:0;transition:opacity .2s;z-index:2}
+  body:hover .bar{opacity:1}.bar button{font:600 13px system-ui;color:#fff;background:rgba(20,26,44,.85);border:1px solid rgba(255,255,255,.2);border-radius:9px;padding:6px 9px;cursor:pointer}
+  .pa{position:fixed;top:6px;left:6px;font:600 14px system-ui;color:#2a0a0a;background:#ff9a8b;border-radius:9px;padding:6px 10px;z-index:2}`;
+  const bar = d.createElement('div'); bar.className = 'bar';
+  const mk = (txt, title, fn) => { const b = d.createElement('button'); b.textContent = txt; b.title = title; b.onclick = fn; bar.append(b); return b; };
+  mk('A−', 'Smaller text', () => setSize(S.size - 4));
+  mk('A+', 'Bigger text', () => setSize(S.size + 4));
+  const pb = mk('Pause', 'Pause captions on screen', () => { capsPaused = !capsPaused; pb.textContent = capsPaused ? 'Resume' : 'Pause'; if (!capsPaused) renderCaps(); });
+  pipAlert = d.createElement('div'); pipAlert.className = 'pa'; pipAlert.hidden = true;
+  d.head.append(st); d.body.append(bar, pipAlert);
+}
+function setSize(v) {
+  S.size = Math.max(16, Math.min(96, v)); save();
+  const el = $('#size'); el.value = Math.min(72, S.size); el.dispatchEvent(new Event('input'));
+  applyCaptionStyle();
+}
+
+/* ================= KEYBOARD SHORTCUTS ================= */
+const KEYS = [
+  ['Space or L', 'Start / stop live captions'], ['P', 'Pop out captions'], ['F', 'Full screen captions'], ['C', 'Clear captions on screen'],
+  ['T', 'Translation on / off'], ['A', 'Sound alerts on / off'], ['D', 'Start / stop speech to text'], ['Ctrl + Space', 'Speech to text (while on that tab)'],
+  ['1 2 3 4', 'Switch tabs'], ['?', 'Show these shortcuts'], ['Esc', 'Close pop-ups and alerts'],
+];
+function showHelp() {
+  const g = document.createElement('div'); g.className = 'keys';
+  for (const [k, d] of KEYS) { const kb = document.createElement('div'); for (const part of k.split(' or ')) { const e = document.createElement('kbd'); e.textContent = part; kb.append(e, ' '); } const dd = document.createElement('div'); dd.textContent = d; g.append(kb, dd); }
+  openModal('Keyboard shortcuts', 'They work anywhere in the app, except while you are typing in a box.', g, { copy: false });
+}
+const tabTo = (k) => document.querySelector(`nav [data-tab="${k}"]`).click();
+function setOpt(key, val) { S[key] = val; save(); const el = document.getElementById(key); if (el) { if (el.type === 'checkbox') el.checked = !!val; else el.value = val; } onSettingChanged(key); }
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') { closeModal(); $('#alertBox').hidden = true; return; }
+  const tg = e.target, typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tg.tagName) || tg.isContentEditable;
+  if (typing || e.ctrlKey || e.metaKey || e.altKey || !$('#modal').hidden) return;
+  const k = e.key.toLowerCase();
+  if ((k === ' ' || k === 'enter') && tg.tagName === 'BUTTON') return;
+  const act = {
+    ' ': () => { tabTo('live'); startLive(); }, l: () => { tabTo('live'); startLive(); },
+    p: () => popOut(), f: () => $('#fsBtn').click(),
+    c: () => { capLines = []; capInterim = ''; renderCaps(); },
+    t: () => { if (S.trTo === 'off') setOpt('trTo', S.trLast || 'en'); else { S.trLast = S.trTo; setOpt('trTo', 'off'); } toast(S.trTo === 'off' ? 'Translation off' : 'Translating to ' + $('#trTo').selectedOptions[0].textContent); },
+    a: () => { setOpt('alerts', !S.alerts); toast(S.alerts ? 'Sound alerts on' : 'Sound alerts off'); },
+    d: () => { tabTo('dict'); startDict(); },
+    1: () => tabTo('live'), 2: () => tabTo('file'), 3: () => tabTo('dict'), 4: () => tabTo('lib'), '?': showHelp,
+  }[k];
+  if (act) { e.preventDefault(); act(); }
+});
+
+/* ================= wiring ================= */
+function initExtras() {
+  // alerts chips
+  const chips = document.querySelectorAll('#alertChips button');
+  const mark = () => chips.forEach((b) => b.setAttribute('aria-pressed', String(S.alertSet.includes(b.dataset.a))));
+  chips.forEach((b) => { b.onclick = () => { const a = b.dataset.a; S.alertSet = S.alertSet.includes(a) ? S.alertSet.filter((x) => x !== a) : [...S.alertSet, a]; save(); mark(); }; });
+  mark();
+  $('#alertBoxSet').hidden = !S.alerts;
+  $('#alertOk').onclick = () => { $('#alertBox').hidden = true; if (pipAlert) pipAlert.hidden = true; };
+  if (S.alerts) setTimeout(() => getClassifier().catch(() => {}), 3000);
+  // translation
+  $('#trOrigBox').hidden = S.trTo === 'off'; showTrHint();
+  // presets
+  document.querySelectorAll('#presets button').forEach((b) => { b.onclick = () => applyPreset(b.dataset.p); });
+  // summaries / translate buttons
+  $('#histSum').onclick = () => summarize(historyItems.filter((h) => !h.note).map((h) => h.text).join(' '), 'Summary of live captions');
+  $('#fSum').onclick = () => fileLines.length ? summarize(fileLines.map((l) => l.text).join(' '), 'Summary of ' + (fileObj ? fileObj.name : 'file')) : toast('No transcript yet.');
+  $('#dSum').onclick = () => summarize(ta.value, 'Summary');
+  $('#dTr').onclick = () => ta.value.trim() ? translateBlock(ta.value, 'Translation') : toast('Nothing to translate yet.');
+  $('#fTr').onclick = async () => {
+    if (!fileLines.length) return toast('No transcript yet.');
+    if (S.trTo === 'off') return translateBlock('', '');
+    $('#fTr').disabled = true;
+    try {
+      for (const [i, l] of fileLines.entries()) {
+        setStatus(`Translating… ${Math.round(i / fileLines.length * 100)}%`, i / fileLines.length);
+        const t = await translateText(l.text, S.fileLang === 'auto' ? S.lang : S.fileLang); if (t == null) throw new Error('x');
+        l.tr = t; if (l.el) { const d = document.createElement('span'); d.className = 'tr'; d.textContent = t; l.el.querySelector('span').append(d); }
+      }
+      setStatus('Translated', 1); hideStatus(1500);
+      if (fileSessionId != null) saveSession({ id: fileSessionId, kind: 'file', title: fileObj.name, lines: fileLines.map((l) => ({ a: l.start, b: l.end, t: l.text, s: l.spk || undefined, tr: l.tr })) });
+    } catch { hideStatus(); translateBlock('x', ''); }
+    $('#fTr').disabled = false;
+  };
+  $('#fVtt').onclick = () => fileLines.length ? download(baseName() + '.vtt', toVtt(fileNorm())) : toast('No transcript yet.');
+  // modal
+  $('#modalClose').onclick = closeModal;
+  $('#modal').onclick = (e) => { if (e.target.id === 'modal') closeModal(); };
+  $('#modalCopy').onclick = () => copyText($('#modalOut').textContent);
+  $('#helpBtn').onclick = showHelp;
+  // library
+  $('#libSearch').addEventListener('input', renderLib);
+  document.querySelectorAll('#libFilter button').forEach((b) => { b.onclick = () => { libKind = b.dataset.k; document.querySelectorAll('#libFilter button').forEach((x) => x.setAttribute('aria-pressed', String(x === b))); renderLib(); }; });
+  $('#libTitle').addEventListener('change', () => { if (!libSel) return; libSel.title = $('#libTitle').value.trim() || libSel.title; DB.put(libSel).then(renderLib); });
+  $('#libCopy').onclick = () => libSel && copyText(sessToTxt(libSel));
+  $('#libTxt').onclick = () => libSel && download(libName(libSel) + '.txt', sessToTxt(libSel));
+  $('#libSrt').onclick = () => libSel && download(libName(libSel) + '.srt', toSrt(normLines(libSel)));
+  $('#libVtt').onclick = () => libSel && download(libName(libSel) + '.vtt', toVtt(normLines(libSel)));
+  $('#libSum').onclick = () => libSel && summarize(libSel.text, 'Summary of ' + libSel.title);
+  $('#libTr').onclick = () => libSel && translateBlock(libSel.text, 'Translation of ' + libSel.title);
+  $('#libDel').onclick = async () => {
+    if (!libSel) return;
+    if (Date.now() - libDelArm > 3000) { libDelArm = Date.now(); $('#libDel').textContent = 'Press again to delete'; return; }
+    await DB.del(libSel.id); libSel = null; $('#libOpen').hidden = true; $('#libEmpty').hidden = false; renderLib(); toast('Deleted');
+  };
+  document.querySelector('nav [data-tab="lib"]').addEventListener('click', renderLib);
+  // read-along
+  const p = $('#player');
+  p.addEventListener('play', () => requestAnimationFrame(raLoop));
+  p.addEventListener('seeked', raUpdate);
+  $('#transcript').classList.toggle('ra', S.readAlong);
+}
+
 /* ---------------- tabs, install, offline ---------------- */
 document.querySelectorAll('nav [role=tab]').forEach((b) => {
   b.onclick = () => {
@@ -1188,6 +1767,7 @@ if (location.protocol === 'file:') {
 }
 
 bindSettings();
+initExtras();
 setTimeout(async () => { // first visit only: download the AI in the background. After that, nothing loads until you press Start.
   if (![S.engine, S.dictEngine, S.fileEngine].some((e) => e === 'auto' || e === 'whisper')) return;
   const model = await resolveModel(S.liveModel, S.lang);

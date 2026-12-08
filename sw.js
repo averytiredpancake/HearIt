@@ -1,6 +1,6 @@
 // Saves the app's own files so it opens fast and works offline after the first visit.
 // (The speech model saves itself separately the first time it downloads.)
-const CACHE = 'hearit-v10';
+const CACHE = 'hearit-v11';
 const FILES = ['./', 'index.html', 'app.js', 'whisper-worker.js', 'manifest.webmanifest',
   'icon-192.png', 'icon-512.png', 'icon-maskable-512.png'];
 self.addEventListener('install', (e) => {
