@@ -34,7 +34,7 @@ const DEF = {
   delay: 0, upd: 1, size: 34, lines: 3, lang: 'en', theme: 'wb', pos: 'bottom',
   seg: 12, clearAfter: 8, sounds: false, mask: false, gpu: true, fixes: '',
   fileEngine: 'whisper', fileModel: 'auto', fileLang: 'auto', fileTs: true,
-  dictEngine: 'whisper', cmds: true, v: 4,
+  dictEngine: 'whisper', cmds: true, capMode: 'words', v: 4,
 };
 let S = { ...DEF };
 try {
@@ -78,6 +78,10 @@ function bindSettings() {
       document.querySelectorAll('#srcSeg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     };
   });
+  const capSegs = document.querySelectorAll('.capSeg button');
+  const markCap = () => capSegs.forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.v === S.capMode)));
+  capSegs.forEach((b) => { b.onclick = () => { S.capMode = b.dataset.v; save(); markCap(); }; });
+  markCap();
   $('#resetSet').onclick = () => { const k = S.dgKey; S = { ...DEF, dgKey: k }; save(); location.reload(); };
   $('#dgKey').addEventListener('input', () => { S.dgKey = $('#dgKey').value.trim(); save(); showEngineBits(); });
   $('#dgTest').onclick = testKey;
@@ -91,7 +95,7 @@ function showEngineBits() {
   $('#updBox').style.display = S.engine === 'whisper' ? '' : 'none';
   $('#segBox').style.display = S.engine === 'whisper' ? '' : 'none';
   $('#fileModelBox').style.display = S.fileEngine === 'whisper' ? '' : 'none';
-  $('#localBox').style.display = [S.engine, S.fileEngine, S.dictEngine].includes('browser') ? '' : 'none';
+  $('#localBox').hidden = ![S.engine, S.fileEngine, S.dictEngine].includes('browser');
   $('#fileChromeBox').style.display = S.fileEngine === 'browser' ? '' : 'none';
   $('#fileKeyHint').hidden = !(S.fileEngine === 'deepgram' && !S.dgKey.trim());
 }
@@ -447,60 +451,99 @@ function testKey() {
   });
 }
 
-/* ---------------- Whisper streaming: cut at natural pauses, never rewrite ---------------- */
+/* ---------------- Append-only captions: shown words never change ---------------- */
+const normW = (w) => w.toLowerCase().replace(/[^\p{L}\p{N}']/gu, '');
+const splitW = (t) => (t || '').split(/\s+/).filter(Boolean);
+function releasable(hyp, stable) {
+  if (S.capMode === 'words') return stable;
+  const re = S.capMode === 'sentences' ? /[.!?…]["')\]]*$/ : /[.,!?;:…—–]["')\]]*$/;
+  let n = 0;
+  for (let i = 0; i < stable; i++) if (re.test(hyp[i])) n = i + 1;
+  if (stable - n > (S.capMode === 'sentences' ? 28 : 12)) n = stable; // long run-on: don't wait forever
+  return n;
+}
+// Releases words only once the recognizer has heard them the same way twice in a row.
+class Releaser {
+  constructor(out) { this.out = out; this.reset(); }
+  reset() { this.prev = []; this.shown = 0; }
+  update(hyp, final) {
+    let n;
+    if (final) n = hyp.length;
+    else {
+      let s = 0;
+      while (s < hyp.length && s < this.prev.length && normW(hyp[s]) === normW(this.prev[s])) s++;
+      this.prev = hyp;
+      n = releasable(hyp, s);
+    }
+    if (n > this.shown) { const piece = hyp.slice(this.shown, n).join(' '); this.shown = n; if (piece) this.out(piece); }
+    if (final) this.reset();
+  }
+  consume(k) { this.shown = Math.max(0, this.shown - k); this.prev = this.prev.slice(k); }
+}
+
+/* ---------------- Whisper live: works through music, no waiting for pauses ---------------- */
 class WhisperStream {
   constructor(model, lang, h) {
     Object.assign(this, { model, lang, h });
-    this.seg = new Buf(); this.lastSpeech = -1; this.speechStart = -1; this.floor = 0.01;
-    this.busy = false; this.stopped = false; this.lastInterim = 0;
-    this.timer = setInterval(() => this.tick(), 150);
+    this.seg = new Buf(); this.lastSpeech = -1; this.floor = 0.01;
+    this.busy = false; this.stopped = false; this.lastRun = 0;
+    this.rel = new Releaser((t) => h.onFinal(t));
+    this.timer = setInterval(() => this.tick(), 100);
   }
   push(x, rms) {
     if (this.stopped) return;
     this.seg.push(x);
     this.floor = rms < this.floor ? rms : this.floor + (rms - this.floor) * 0.002;
-    if (rms > Math.max(0.008, this.floor * 3)) {
-      if (this.speechStart < 0) this.speechStart = Math.max(0, this.seg.len - x.length);
-      this.lastSpeech = this.seg.len;
-    }
+    if (rms > Math.max(0.008, this.floor * 3)) this.lastSpeech = this.seg.len;
   }
-  plan() {
-    const seg = this.seg, len = seg.len;
-    if (this.lastSpeech < 0) { if (len > SR16) seg.drop(len - SR16 * 0.3); return null; }
-    if (this.speechStart > SR16 * 0.5) { // trim silence before speech
-      const d = this.speechStart - SR16 * 0.3; seg.drop(d); this.speechStart -= d; this.lastSpeech -= d; return null;
-    }
-    const silence = (len - this.lastSpeech) / SR16;
-    const speech = (this.lastSpeech - Math.max(0, this.speechStart)) / SR16;
-    if ((silence >= 0.45 && speech >= 1.2) || silence >= 0.9) return { final: true, cut: Math.min(len, this.lastSpeech + SR16 * 0.3) };
-    if (len >= S.seg * SR16) return { final: true, cut: quietIdx(seg.data, (S.seg - 4) * SR16, S.seg * SR16) };
-    if (S.showInterim && len > SR16 && performance.now() - this.lastInterim > S.upd * 1000) { this.lastInterim = performance.now(); return { final: false, cut: len }; }
-    return null;
-  }
+  wordsOf(r) { return splitW(clean(r.text, { live: true })); }
   async tick() {
     if (this.busy || this.stopped) return;
-    const p = this.plan(); if (!p) return;
-    if (this.seg.len > (S.seg + 10) * SR16) setStatus('Your computer is falling behind. Pick a smaller Whisper model in Settings.', 0);
+    const seg = this.seg, len = seg.len;
+    if (this.lastSpeech < 0) { if (len > SR16) seg.drop(len - SR16 * 0.3); return; }
+    if (len < SR16 * 0.6) return;
+    const endUtt = (len - this.lastSpeech) / SR16 >= 0.8;
+    const gap = S.capMode === 'words' ? 300 : 550;
+    if (!endUtt && performance.now() - this.lastRun < gap) return;
+    this.lastRun = performance.now();
+    const cut = endUtt ? Math.min(len, this.lastSpeech + SR16 * 0.3) : len;
     this.busy = true;
     try {
-      const r = await transcribe(this.seg.get(p.cut), this.model, { language: this.lang });
-      if (this.stopped && !this.flushing) return;
-      const t = clean(r.text, { live: true });
-      if (p.final) {
-        this.seg.drop(p.cut);
-        this.lastSpeech -= p.cut;
-        if (this.lastSpeech <= 0) { this.lastSpeech = -1; this.speechStart = -1; } else this.speechStart = 0;
-        this.h.onFinal(t);
-      } else if (t) this.h.onInterim && this.h.onInterim(t);
+      const r = await transcribe(seg.get(cut), this.model, { language: this.lang, timestamps: true });
+      if (this.stopped) return;
+      if (endUtt) { // speaker paused: finish this bit and start fresh
+        this.rel.update(this.wordsOf(r), true);
+        seg.drop(cut); this.lastSpeech -= cut; if (this.lastSpeech <= 0) this.lastSpeech = -1;
+        return;
+      }
+      this.rel.update(this.wordsOf(r), false);
+      // Drop audio for phrases that are finished and already on screen, so it keeps up during music.
+      const dur = cut / SR16; let k = 0, dropTo = 0;
+      for (const c of r.chunks || []) {
+        const end = c.timestamp && c.timestamp[1];
+        if (end == null || end > dur - 1.2) break;
+        const cw = splitW(clean(c.text, { live: true })).length;
+        if (k + cw > this.rel.shown) break;
+        k += cw; dropTo = end;
+      }
+      if (dropTo > 0) {
+        const d = Math.floor(dropTo * SR16);
+        seg.drop(d); this.lastSpeech = Math.max(-1, this.lastSpeech - d); this.rel.consume(k);
+      } else if (dur > 16) { // safety net: never fall behind
+        this.rel.update(this.wordsOf(r), true);
+        const d = quietIdx(seg.data, len - SR16 * 1.5, len - SR16 * 0.2);
+        seg.drop(d); this.lastSpeech = Math.max(-1, this.lastSpeech - d);
+      }
+      if (seg.len > SR16 * 30) setStatus('Your computer is falling behind. Pick a smaller AI size in Settings.', 0);
     } catch (e) { if (e.message !== 'stopped') this.h.onError && this.h.onError(e); }
     finally { this.busy = false; }
   }
   async flush() { // finish whatever was said before Stop
-    this.stopped = true; this.flushing = true; clearInterval(this.timer);
+    this.stopped = true; clearInterval(this.timer);
     while (this.busy) await sleep(40);
     if (this.lastSpeech > SR16 * 0.3) {
-      try { const r = await transcribe(this.seg.get(Math.min(this.seg.len, this.lastSpeech + SR16 * 0.3)), this.model, { language: this.lang }); const t = clean(r.text, { live: true }); if (t) this.h.onFinal(t); } catch {}
-    }
+      try { const r = await transcribe(this.seg.get(Math.min(this.seg.len, this.lastSpeech + SR16 * 0.3)), this.model, { language: this.lang }); this.rel.update(this.wordsOf(r), true); } catch {}
+    } else this.rel.update(this.rel.prev, true);
   }
   stop() { this.stopped = true; clearInterval(this.timer); }
 }
@@ -595,14 +638,15 @@ async function startLive() {
   });
   btn.disabled = false; btn.textContent = 'Stop captions'; btn.className = 'btn stop';
   capLines = []; capInterim = ''; renderCaps();
+  live.rel = new Releaser((t) => emit('final', t));
 
   if (engine === 'deepgram') { connectLiveDeepgram(live); return; }
   if (engine === 'browser') {
     const me = live;
     me.rec = startChromeRec(stream.getAudioTracks()[0], S.lang, {
       onStatus: (s) => { if (live === me) $('#liveState').innerHTML = '<span class="live-dot"></span>' + chromeLabel(s); },
-      onFinal: (t, conf) => { if (live !== me) return; t = unclearChrome(conf) ? '' : clean(t); if (t) emit('final', t); else emit('interim', ''); },
-      onInterim: (t) => { if (live === me && S.showInterim) emit('interim', clean(t)); },
+      onFinal: (t) => { if (live === me) me.rel.update(splitW(clean(t)), true); },
+      onInterim: (t) => { if (live === me) me.rel.update(splitW(clean(t)), false); },
       onError: (c) => { if (live === me) { setStatus(recErrorText(c), 0); stopLive(); } },
     });
     return;
@@ -614,8 +658,7 @@ async function startLive() {
   catch (e) { if (live === me) { setStatus('The AI failed to load: ' + e.message + '. Check your internet for the first download.', 0); stopLive(); } return; }
   if (live !== me) return;
   me.ws = new WhisperStream(model, S.lang, {
-    onFinal: (t) => { if (live === me) { if (t) emit('final', t); else emit('interim', ''); } },
-    onInterim: (t) => { if (live === me) emit('interim', t); },
+    onFinal: (t) => { if (live === me && t) emit('final', t); },
     onError: (e) => setStatus('Caption error: ' + e.message, 0),
   });
   $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · AI on this computer';
@@ -625,8 +668,8 @@ function connectLiveDeepgram(me) {
   $('#liveState').textContent = 'Connecting…';
   me.dg = openDeepgram({
     onOpen: () => { if (live === me) { me.retries = 0; $('#liveState').innerHTML = '<span class="live-dot"></span>Listening (Deepgram)'; } },
-    onFinal: (t) => { if (live !== me) return; t = clean(t); if (t) emit('final', t); else emit('interim', ''); },
-    onInterim: (t) => { if (live === me && S.showInterim && t) emit('interim', clean(t)); },
+    onFinal: (t) => { if (live === me) me.rel.update(splitW(clean(t)), true); },
+    onInterim: (t) => { if (live === me && t) me.rel.update(splitW(clean(t)), false); },
     onClose: (e, opened) => {
       if (live !== me) return;
       if (!opened) { setStatus('Could not connect to Deepgram. Check your key with "Test key", and your internet.', 0); stopLive(); return; }
@@ -771,7 +814,7 @@ $('#fileGo').onclick = async () => {
     } finally { try { wake && wake.release(); } catch {} }
     if (!run.stop) {
       setStatus(`Done · ${fileLines.length} lines`, 1); hideStatus(2500);
-      if (!fileLines.length) $('#transcript').innerHTML = '<span class="hint">No speech was heard in this file.</span>';
+      if (!fileLines.length) $('#transcript').innerHTML = '<span class="hint">No words were found. If this is a song, loud music can drown out the singing. Try AI size "Large Turbo" in File settings.</span>';
     }
   } catch (e) {
     if (e.message !== 'stopped') setStatus('Could not transcribe: ' + (e.name === 'EncodingError' ? 'this file type could not be read. Try an MP3 or WAV.' : e.message), 0);
@@ -795,14 +838,14 @@ async function readPiece(audio, s, e, model, lang, quiet, run) {
       catch (err2) { if (err2.message === 'stopped') throw err2; out.push({ a: off, b: off + dur, t: '[could not read this part]' }); break; }
     }
     const chunks = (r.chunks || []).filter((c) => c.text && c.text.trim());
-    if (!chunks.length) { const t = clean(r.text); if (t) out.push({ a: off, b: off + dur, t }); break; }
+    if (!chunks.length) { const t = clean(r.text, { sounds: true }); if (t) out.push({ a: off, b: off + dur, t }); break; }
     let lastEnd = 0;
     for (const c of chunks) {
       const a = c.timestamp && c.timestamp[0] != null ? c.timestamp[0] : lastEnd;
       let b = c.timestamp && c.timestamp[1] != null ? c.timestamp[1] : null;
       if (b == null || b <= a) b = Math.min(dur, a + Math.max(1.5, c.text.trim().split(/\s+/).length * 0.35));
       lastEnd = Math.max(lastEnd, Math.min(b, dur));
-      const t = clean(c.text); if (t) out.push({ a: a + off, b: b + off, t });
+      const t = clean(c.text, { sounds: true }); if (t) out.push({ a: a + off, b: b + off, t });
     }
     if (dur - lastEnd < 1.5) break; // reached the end of this piece
     const next = start + Math.max(SR16 * 0.5, Math.floor(lastEnd * SR16));
@@ -936,11 +979,11 @@ async function startDict() {
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch { setStatus('Microphone permission was blocked. Click the icon left of the web address and allow the microphone.', 0); return; }
-    const me = (dict = { stream });
+    const me = (dict = { stream, rel: new Releaser(insertText) });
     me.dg = openDeepgram({
       onOpen: () => { $('#dictState').innerHTML = '<span class="live-dot"></span>Listening… talk now'; },
-      onFinal: (t) => { $('#dictInterim').textContent = ''; if (t) insertText(t); }, // also keeps the last words after Stop
-      onInterim: (t) => { if (dict === me) $('#dictInterim').textContent = t; },
+      onFinal: (t) => { me.rel.update(splitW(t), true); }, // also keeps the last words after Stop
+      onInterim: (t) => { if (dict === me) me.rel.update(splitW(t), false); },
       onClose: (e, opened) => {
         if (dict !== me) return;
         setStatus(opened ? 'Lost the connection to Deepgram. Press Start talking again.' : 'Could not connect to Deepgram. Check your key with "Test key" on the Live captions tab.', 0);
@@ -956,12 +999,12 @@ async function startDict() {
     let stream = null;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch { setStatus('Microphone permission was blocked. Click the icon left of the web address and allow the microphone.', 0); return; }
-    const me = (dict = { stream });
+    const me = (dict = { stream, rel: new Releaser(insertText) });
     me.cap = await capture(stream, (x, rms) => { level = rms; });
     me.rec = startChromeRec(stream.getAudioTracks()[0], S.lang, {
       onStatus: (s) => { if (dict === me) $('#dictState').innerHTML = '<span class="live-dot"></span>' + chromeLabel(s).replace('Listening', 'Talk now'); },
-      onFinal: (t, conf) => { $('#dictInterim').textContent = ''; if (!unclearChrome(conf)) insertText(t); },
-      onInterim: (t) => { if (dict === me) $('#dictInterim').textContent = t; },
+      onFinal: (t) => { me.rel.update(splitW(t), true); },
+      onInterim: (t) => { if (dict === me) me.rel.update(splitW(t), false); },
       onError: (c) => { if (dict === me) { setStatus(recErrorText(c), 0); stopDict(); } },
     });
   } else {
@@ -976,8 +1019,7 @@ async function startDict() {
     try { await loadModel(model); } catch (e) { if (dict === me) { setStatus('The AI failed to load: ' + e.message, 0); stopDict(); } return; }
     if (dict !== me) return;
     me.ws = new WhisperStream(model, S.lang, {
-      onFinal: (t) => { $('#dictInterim').textContent = ''; if (t) insertText(t); },
-      onInterim: (t) => { if (dict === me) $('#dictInterim').textContent = t; },
+      onFinal: (t) => insertText(t),
       onError: (e) => setStatus('Speech error: ' + e.message, 0),
     });
     me.cap = await capture(stream, (x, rms) => { level = rms; if (me.ws) me.ws.push(x, rms); });

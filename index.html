@@ -29,6 +29,7 @@
   --r:22px;--ease:cubic-bezier(.22,1,.36,1);
 }
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:400 16px/1.55 "Geist",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
 button,select,input,textarea{font:inherit;color:inherit}
 h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.02em;line-height:1.1}
@@ -224,7 +225,8 @@ h3{font-size:17px}
           </select>
         </label>
         <label class="check">Skip non-English or unclear speech <input type="checkbox" id="skipUnclear"></label>
-        <label class="check">Show words instantly (may fix themselves) <input type="checkbox" id="showInterim"></label>
+        <label>Show captions by
+          <div class="seg capSeg"><button data-v="words">Words</button><button data-v="phrases">Phrases</button><button data-v="sentences">Sentences</button></div></label>
         <hr class="soft">
         <label><span>Caption delay <b id="delayV"></b></span>
           <input type="range" id="delay" min="0" max="10" step="0.5"></label>
@@ -368,6 +370,8 @@ h3{font-size:17px}
             <option value="browser">Chrome speech · lighter</option>
             <option value="deepgram">Deepgram · needs an account</option>
           </select></label>
+        <label>Type out by
+          <div class="seg capSeg"><button data-v="words">Words</button><button data-v="phrases">Phrases</button><button data-v="sentences">Sentences</button></div></label>
         <label class="check">Voice commands <input type="checkbox" id="cmds"></label>
         <p class="hint">Say <kbd>period</kbd> <kbd>comma</kbd> <kbd>question mark</kbd> <kbd>exclamation point</kbd> <kbd>new line</kbd> <kbd>new paragraph</kbd> <kbd>delete that</kbd></p>
         <p class="hint">Shortcut: <kbd>Ctrl</kbd> + <kbd>Space</kbd> starts and stops.</p>
