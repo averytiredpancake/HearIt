@@ -1590,6 +1590,29 @@ function quickSummary(text) {
   const words = text.split(/\s+/).filter(Boolean).length;
   return (topics.length ? 'Topics: ' + topics.join(', ') + '\n\n' : '') + 'Key points:\n' + points.join('\n') + `\n\n(${words} words, about ${Math.max(1, Math.round(words / 150))} min of talking)`;
 }
+// Free online AI (Pollinations classic API): no sign-up, one request per ~30 s per person.
+async function onlineSummary(text) {
+  const max = 14000;
+  let body = text.length > max ? text.slice(0, max * 0.6) + ' … ' + text.slice(-max * 0.4) : text;
+  const ctl = new AbortController(); const tm = setTimeout(() => ctl.abort(), 60000);
+  try {
+    const res = await fetch('https://text.pollinations.ai/', {
+      method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        model: 'openai', private: true,
+        messages: [
+          { role: 'system', content: 'You summarize transcripts of spoken audio for a captions app. Use simple, plain words anyone can understand. First write a short paragraph (2 to 5 sentences) that covers everything that was talked about, in your own words. Then, only if there are specific details like names, dates, numbers, or things someone needs to do, add up to 5 short bullet points starting with "• ". Never add anything that was not said. The transcript may have small speech-recognition mistakes; fix obvious ones silently. No headings, no markdown symbols other than the bullets.' },
+          { role: 'user', content: 'Transcript:\n' + body },
+        ],
+      }),
+    });
+    if (res.status === 402 || res.status === 429) { const w = res.headers.get('Retry-After'); throw Object.assign(new Error('busy'), { wait: Number(w) || 30 }); }
+    if (!res.ok) throw new Error('http ' + res.status);
+    const out = (await res.text()).trim();
+    if (!out || out.startsWith('{')) throw new Error('bad');
+    return out.replace(/\*\*/g, '').replace(/^\s*[-*]\s+/gm, '• ');
+  } finally { clearTimeout(tm); }
+}
 async function aiSummary(text) {
   if (!('Summarizer' in self)) return null;
   const av = await Summarizer.availability();
@@ -1610,10 +1633,17 @@ async function summarize(text, title) {
   text = (text || '').trim();
   if (splitW(text).length < 25) { toast('Not enough words to summarize yet.'); return; }
   openModal(title || 'Summary', 'Summarizing…', '');
+  try {
+    const o = await onlineSummary(text);
+    $('#modalSub').textContent = 'Summary by a free online AI (Pollinations). The text was sent to it to make this.';
+    $('#modalOut').textContent = o; return;
+  } catch (e) {
+    if (e.wait) { $('#modalSub').textContent = `The free AI is busy. Try again in about ${e.wait} seconds.`; $('#modalOut').textContent = ''; return; }
+  }
   let out = null;
   try { out = await aiSummary(text); } catch {}
   if (out) { $('#modalSub').textContent = "Key points by Chrome's built-in AI, made on this computer."; $('#modalOut').textContent = out.replace(/^\s*[-*]\s+/gm, '• '); }
-  else { $('#modalSub').textContent = 'Made on this computer from the most important parts.'; $('#modalOut').textContent = quickSummary(text); }
+  else { $('#modalSub').textContent = "Couldn't reach the online AI, so this was made on your computer from the most important parts."; $('#modalOut').textContent = quickSummary(text); }
 }
 async function translateBlock(text, title) {
   if (S.trTo === 'off') { openModal('Pick a language first', '', 'Choose a language in Live captions → Settings → "Translate captions to", then press Translate again.', { copy: false }); return; }
