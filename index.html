@@ -74,7 +74,7 @@ main{padding:20px max(4vw,16px) 60px;max-width:1240px;margin:0 auto}
 .set{display:grid;gap:14px}
 .set label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
 .set label>span{display:flex;justify-content:space-between;color:var(--ink);font-size:15px}
-.set select,.set input[type=text],textarea{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px;font-size:16px}
+.set select,.set input[type=text],.set input[type=password],textarea{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px;font-size:16px}
 .set input[type=range]{accent-color:var(--acc);width:100%;min-height:28px}
 .check{display:flex!important;grid-template-columns:none;align-items:center;gap:10px;color:var(--ink)!important}
 .check input{width:22px;height:22px;accent-color:var(--acc)}
@@ -152,11 +152,20 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
         </label>
         <label>Caption engine
           <select id="engine">
-            <option value="whisper">Accurate: Whisper (runs on your device)</option>
-            <option value="browser">Fastest: Chrome built-in (mic only)</option>
+            <option value="deepgram">Best: Deepgram Nova-3 (fast, needs free key)</option>
+            <option value="whisper">Offline: Whisper on your computer</option>
+            <option value="browser">Chrome built-in (mic only)</option>
           </select>
         </label>
-        <label>Model (bigger = better hearing, slower)
+        <div id="dgBox" class="set" style="gap:8px">
+          <label>Deepgram key
+            <input type="password" id="dgKey" autocomplete="off" spellcheck="false" placeholder="Paste your key here"></label>
+          <span class="hint">Free: <a href="https://console.deepgram.com/signup" target="_blank" rel="noopener">make a Deepgram account</a>, then go to API Keys and create one. Your key is only saved in this browser, never in the website files.</span>
+          <div class="row"><button class="btn" id="dgTest">Test key</button><span class="hint" id="dgTestOut"></span></div>
+        </div>
+        <label class="check"><input type="checkbox" id="showInterim"> Show words instantly (they may fix themselves)</label>
+        <label class="check"><input type="checkbox" id="skipUnclear"> Skip non-English or unclear speech</label>
+        <label id="liveModelBox">Model (bigger = better hearing, slower)
           <select id="liveModel">
             <option value="onnx-community/whisper-tiny.en">Tiny · fastest · ~40 MB</option>
             <option value="onnx-community/whisper-base.en" selected>Base · balanced · ~80 MB</option>
@@ -228,7 +237,13 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
       </div>
       <aside class="card set">
         <h3>File settings</h3>
-        <label>Model
+        <label>Engine
+          <select id="fileEngine">
+            <option value="deepgram">Best: Deepgram Nova-3 (about 20× faster than the audio)</option>
+            <option value="whisper">Offline: Whisper on your computer</option>
+          </select></label>
+        <p class="hint" id="fileKeyHint" hidden>Add your Deepgram key on the Live captions tab first.</p>
+        <label id="fileModelBox">Whisper model
           <select id="fileModel">
             <option value="onnx-community/whisper-base.en">Base · quick · ~80 MB</option>
             <option value="onnx-community/whisper-small.en" selected>Small · great hearing · ~250 MB</option>
@@ -265,6 +280,7 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
         <h3>Speech to text settings</h3>
         <label>Engine
           <select id="dictEngine">
+            <option value="deepgram">Best: Deepgram Nova-3 (needs key)</option>
             <option value="browser">Instant: Chrome built-in</option>
             <option value="whisper">Accurate: Whisper (talk, then stop)</option>
           </select></label>

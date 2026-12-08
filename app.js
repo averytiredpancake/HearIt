@@ -29,14 +29,21 @@ const LANG_TAG = { en: 'en-US', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', pt: 'pt-B
 
 /* ---------------- settings ---------------- */
 const DEF = {
-  src: 'system', engine: 'whisper', liveModel: 'onnx-community/whisper-base.en',
+  src: 'system', engine: 'deepgram', dgKey: '', showInterim: false, skipUnclear: true,
+  liveModel: 'onnx-community/whisper-base.en',
   delay: 0, upd: 1, size: 34, lines: 3, lang: 'en', theme: 'wb', pos: 'bottom',
-  seg: 8, clearAfter: 8, sounds: true, mask: false, gpu: true, fixes: '',
-  fileModel: 'onnx-community/whisper-small.en', fileLang: 'auto', fileTs: true,
-  dictEngine: 'browser', cmds: true,
+  seg: 12, clearAfter: 8, sounds: false, mask: false, gpu: true, fixes: '',
+  fileEngine: 'deepgram', fileModel: 'onnx-community/whisper-small.en', fileLang: 'auto', fileTs: true,
+  dictEngine: 'deepgram', cmds: true, v: 2,
 };
 let S = { ...DEF };
-try { Object.assign(S, JSON.parse(localStorage.getItem('hearit.settings') || '{}')); } catch {}
+try {
+  const saved = JSON.parse(localStorage.getItem('hearit.settings') || '{}');
+  if (!saved.v) { // first version settings: move to the new, better defaults
+    for (const k of ['engine', 'seg', 'sounds', 'dictEngine']) delete saved[k];
+  }
+  Object.assign(S, saved, { v: 2 });
+} catch {}
 function save() { try { localStorage.setItem('hearit.settings', JSON.stringify(S)); } catch {} }
 
 const LABELS = {
@@ -69,10 +76,21 @@ function bindSettings() {
       document.querySelectorAll('#srcSeg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     };
   });
-  $('#resetSet').onclick = () => { S = { ...DEF }; save(); location.reload(); };
+  $('#resetSet').onclick = () => { const k = S.dgKey; S = { ...DEF, dgKey: k }; save(); location.reload(); };
+  $('#dgKey').addEventListener('input', () => { S.dgKey = $('#dgKey').value.trim(); save(); showEngineBits(); });
+  $('#dgTest').onclick = testKey;
   applyCaptionStyle();
+  showEngineBits();
+}
+function showEngineBits() {
+  const usesDg = S.engine === 'deepgram' || S.fileEngine === 'deepgram' || S.dictEngine === 'deepgram';
+  $('#dgBox').style.display = usesDg ? '' : 'none';
+  $('#liveModelBox').style.display = S.engine === 'whisper' ? '' : 'none';
+  $('#fileModelBox').style.display = S.fileEngine === 'whisper' ? '' : 'none';
+  $('#fileKeyHint').hidden = !(S.fileEngine === 'deepgram' && !S.dgKey.trim());
 }
 function onSettingChanged(key) {
+  if (['engine', 'fileEngine', 'dictEngine', 'dgKey'].includes(key)) showEngineBits();
   if (['size', 'lines', 'theme', 'pos'].includes(key)) applyCaptionStyle();
   if (key === 'upd' && live && live.timer) { clearInterval(live.timer); live.timer = setInterval(tick, S.upd * 1000); }
   if (key === 'fixes') fixList = null;
@@ -107,8 +125,10 @@ function getFixes() {
 }
 const SWEARS = /\b(f+u+c+k\w*|motherf\w*|shit\w*|bullshit|bitch\w*|asshole\w*|dick(head)?s?|puss(y|ies)|cunt\w*|bastard\w*|nigg\w*|whore\w*|slut\w*)\b/gi;
 const FAKE = /^(thank you\.?|thanks for watching[.!]*|thank you for watching[.!]*|please subscribe[.!]*|you\.?|bye\.?|\.+|subtitles by .*)$/i;
+const FOREIGN = /foreign language|speaking in [a-z]+|\[foreign\]|\(foreign\)|non-english/i;
 
 function clean(text, { live = false, sounds = S.sounds } = {}) {
+  if (S.skipUnclear && FOREIGN.test(text || '')) return '';
   let t = (text || '').replace(/\[\s*BLANK_AUDIO\s*\]|\[\s*silence\s*\]/gi, ' ');
   if (!sounds) t = t.replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*/g, ' ');
   t = t.replace(/\s+/g, ' ').trim();
@@ -279,6 +299,90 @@ function recErrorText(code) {
   return 'Speech recognition stopped: ' + code;
 }
 
+/* ---------------- Deepgram Nova-3 (cloud, streaming) ---------------- */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+function keyterms() {
+  if (S.lang !== 'en') return [];
+  const out = new Set();
+  for (const line of S.fixes.split('\n')) {
+    const i = line.indexOf('=');
+    const term = (i >= 0 ? line.slice(i + 1).replace(/^>/, '') : line).trim();
+    if (term && term.length < 40) out.add(term);
+    if (out.size >= 20) break;
+  }
+  return [...out];
+}
+function dgUrl(lang = S.lang) {
+  const p = new URLSearchParams({
+    model: 'nova-3', language: lang, smart_format: 'true', punctuate: 'true',
+    interim_results: 'true', endpointing: '300', utterance_end_ms: '1000',
+    encoding: 'linear16', sample_rate: '16000', channels: '1',
+  });
+  if (S.mask) p.set('profanity_filter', 'true');
+  for (const k of keyterms()) p.append('keyterm', k);
+  return 'wss://api.deepgram.com/v1/listen?' + p;
+}
+// Opens a live connection. h = { onFinal(text, msg), onInterim(text), onClose(event, wasOpen) }
+function openDeepgram(h, lang) {
+  const ws = new WebSocket(dgUrl(lang), ['token', S.dgKey.trim()]);
+  let queue = [], pend = new Int16Array(1600), pn = 0, opened = false, doneRes;
+  const done = new Promise((r) => (doneRes = r));
+  ws.onopen = () => { opened = true; for (const b of queue) ws.send(b); queue = []; h.onOpen && h.onOpen(); };
+  ws.onmessage = (e) => {
+    let m; try { m = JSON.parse(e.data); } catch { return; }
+    if (m.type !== 'Results') return;
+    const alt = m.channel && m.channel.alternatives && m.channel.alternatives[0];
+    if (!alt) return;
+    const t = (alt.transcript || '').trim();
+    if (m.is_final) {
+      const w = alt.words || [];
+      const avg = w.length ? w.reduce((s, x) => s + (x.confidence || 0), 0) / w.length : (alt.confidence || 0);
+      const unclear = S.skipUnclear && t && (avg < 0.6 || alt.confidence < 0.5);
+      h.onFinal(unclear ? '' : t, m);
+    } else if (h.onInterim) h.onInterim(t, m);
+  };
+  ws.onclose = (e) => { doneRes(e); h.onClose && h.onClose(e, opened); };
+  const sendRaw = (b) => { if (ws.readyState === 1) ws.send(b); else if (ws.readyState === 0) queue.push(b); };
+  const endMsg = () => { try { if (ws.readyState === 1) ws.send(JSON.stringify({ type: 'CloseStream' })); } catch {} };
+  return {
+    ws,
+    push(f) {
+      for (let i = 0; i < f.length; i++) {
+        const v = Math.max(-1, Math.min(1, f[i]));
+        pend[pn++] = v < 0 ? v * 32768 : v * 32767;
+        if (pn === pend.length) { sendRaw(pend.buffer); pend = new Int16Array(1600); pn = 0; }
+      }
+    },
+    async finish() { // send the last bit, wait for the final words
+      if (pn) { sendRaw(pend.slice(0, pn).buffer); pn = 0; }
+      while (ws.readyState === 0) await sleep(50);
+      endMsg();
+      const t = setTimeout(() => { try { ws.close(); } catch {} }, 20000);
+      await done; clearTimeout(t);
+    },
+    close() { endMsg(); setTimeout(() => { try { ws.close(); } catch {} }, 1500); },
+  };
+}
+function needKey() {
+  if (S.dgKey.trim()) return false;
+  document.querySelector('nav [data-tab="live"]').click();
+  $('#liveSettings').scrollIntoView({ behavior: 'smooth' });
+  $('#dgKey').focus();
+  setStatus('Paste your free Deepgram key into Settings first (or switch the engine to Offline Whisper).', 0);
+  return true;
+}
+function testKey() {
+  const out = $('#dgTestOut');
+  if (!S.dgKey.trim()) { out.textContent = 'Paste a key first.'; return; }
+  out.textContent = 'Testing…';
+  let ok = false;
+  const dg = openDeepgram({
+    onOpen: () => { ok = true; out.textContent = 'Key works ✓'; dg.close(); },
+    onFinal() {},
+    onClose: (e, opened) => { if (!opened && !ok) out.textContent = 'That key did not work. Copy it again from Deepgram.'; },
+  });
+}
+
 /* ---------------- LIVE CAPTIONS ---------------- */
 let live = null;
 let capLines = [], capInterim = '', lastShown = 0;
@@ -333,11 +437,12 @@ async function getSource() {
 async function startLive() {
   if (live) return stopLive();
   if (fileRun) { toast('Wait for the file to finish, or press Stop on the file tab.'); return; }
-  if (S.engine === 'browser' && S.src !== 'mic') {
-    toast('Chrome built-in can only hear the microphone, so Whisper will caption computer sound.', 5000);
+  let engine = S.engine;
+  if (engine === 'deepgram' && needKey()) return;
+  if (engine === 'browser' && (S.src !== 'mic' || !SpeechRec)) {
+    toast(SpeechRec ? 'Chrome built-in can only hear the microphone. Using Whisper for computer sound.' : 'No built-in captions in this browser. Using Whisper.', 5000);
+    engine = 'whisper';
   }
-  const useBrowser = S.engine === 'browser' && S.src === 'mic' && SpeechRec;
-  if (S.engine === 'browser' && !SpeechRec) toast('This browser has no built-in captions. Using Whisper.');
   const btn = $('#liveStart'); btn.disabled = true;
   let stream;
   try {
@@ -351,11 +456,14 @@ async function startLive() {
     else setStatus('Could not start: ' + (e.message || n), 0);
     return;
   }
-  live = { stream, seg: new Buf(), lastSpeech: -1, floor: 0.01, busy: false, ready: false, useBrowser };
+  hideStatus();
+  live = { stream, engine, seg: new Buf(), lastSpeech: -1, floor: 0.01, busy: false, ready: false, retries: 0 };
   stream.getTracks().forEach((t) => t.addEventListener('ended', () => live && live.stream === stream && stopLive()));
   live.cap = await capture(stream, (x, rms) => {
     $('#meter').style.width = Math.min(100, rms * 500) + '%';
-    if (!live || live.useBrowser || !live.ready) return;
+    if (!live) return;
+    if (live.engine === 'deepgram') { if (live.dg) live.dg.push(x); return; }
+    if (live.engine !== 'whisper' || !live.ready) return;
     live.seg.push(x);
     live.floor = rms < live.floor ? rms : live.floor + (rms - live.floor) * 0.002;
     if (rms > Math.max(0.006, live.floor * 3)) live.lastSpeech = live.seg.len;
@@ -363,11 +471,12 @@ async function startLive() {
   btn.disabled = false; btn.textContent = 'Stop captions'; btn.className = 'btn stop';
   capLines = []; capInterim = ''; renderCaps();
 
-  if (useBrowser) {
+  if (engine === 'deepgram') { connectLiveDeepgram(live); return; }
+  if (engine === 'browser') {
     $('#liveState').innerHTML = '<span class="live-dot"></span>Listening (Chrome built-in)';
     live.rec = startBrowserRec(S.lang, {
-      onFinal: (t) => { t = clean(t); if (t) emit('final', t); },
-      onInterim: (t) => emit('interim', clean(t)),
+      onFinal: (t) => { t = clean(t); if (t) emit('final', t); else emit('interim', ''); },
+      onInterim: (t) => { if (S.showInterim) emit('interim', clean(t)); },
       onError: (c) => { setStatus(recErrorText(c), 0); stopLive(); },
     });
     return;
@@ -381,15 +490,33 @@ async function startLive() {
   live.timer = setInterval(tick, S.upd * 1000);
 }
 
+function connectLiveDeepgram(me) {
+  $('#liveState').textContent = 'Connecting…';
+  me.dg = openDeepgram({
+    onOpen: () => { if (live === me) { me.retries = 0; $('#liveState').innerHTML = '<span class="live-dot"></span>Listening (Deepgram)'; } },
+    onFinal: (t) => { if (live !== me) return; t = clean(t); if (t) emit('final', t); else emit('interim', ''); },
+    onInterim: (t) => { if (live === me && S.showInterim && t) emit('interim', clean(t)); },
+    onClose: (e, opened) => {
+      if (live !== me) return;
+      if (!opened) { setStatus('Could not connect to Deepgram. Check your key with "Test key", and your internet.', 0); stopLive(); return; }
+      if (me.retries++ < 5) { $('#liveState').textContent = 'Reconnecting…'; setTimeout(() => live === me && connectLiveDeepgram(me), 800); }
+      else { setStatus('Lost the connection to Deepgram. Press Start again.', 0); stopLive(); }
+    },
+  });
+}
+
 async function tick() {
   if (!live || !live.ready || live.busy) return;
   const seg = live.seg, len = seg.len;
   if (len < SR16 * 0.4) return;
   if (live.lastSpeech < 0) { if (len > SR16 * 1.5) seg.drop(len - SR16 * 0.3); return; }
+  if (len > (S.seg + 8) * SR16) setStatus('Your computer is falling behind. Pick the Tiny model, turn on "Use graphics card", or use the Deepgram engine.', 0);
   const silence = (len - live.lastSpeech) / SR16;
   let final = false, cut = len;
-  if (silence >= 0.7) { final = true; cut = Math.min(len, live.lastSpeech + SR16 * 0.3); }
-  else if (len >= S.seg * SR16) { final = true; cut = quietIdx(seg.data, len - SR16 * 2.5, len - SR16 * 0.2); }
+  // Finish a caption at a natural pause, or at the quietest spot once it gets long.
+  if (silence >= 0.5) { final = true; cut = Math.min(len, live.lastSpeech + SR16 * 0.25); }
+  else if (len >= S.seg * SR16) { final = true; cut = quietIdx(seg.data, (S.seg - 4) * SR16, Math.min(len, S.seg * SR16)); }
+  if (!final && !S.showInterim) return; // stable mode: only finished sentences, nothing rewrites
   if (cut < SR16 * 0.3) cut = len;
   const audio = seg.get(cut);
   live.busy = true;
@@ -414,6 +541,7 @@ function stopLive() {
   const l = live; live = null;
   clearInterval(l.timer);
   if (l.rec) l.rec.stop();
+  if (l.dg) l.dg.close();
   if (l.cap) l.cap.close();
   l.stream.getTracks().forEach((t) => t.stop());
   const btn = $('#liveStart'); btn.textContent = 'Start captions'; btn.className = 'btn primary'; btn.disabled = false;
@@ -509,13 +637,15 @@ function addFileLine(start, end, text) {
 }
 $('#fileGo').onclick = async () => {
   if (!fileObj || fileRun) return;
-  if (live && !live.useBrowser) { toast('Stop live captions first. Both use the same speech model.'); return; }
+  if (S.fileEngine === 'deepgram' && needKey()) return;
+  if (S.fileEngine === 'whisper' && live && live.engine === 'whisper') { toast('Stop live captions first. Both use the same speech model.'); return; }
   fileLines = []; $('#transcript').innerHTML = '<span class="hint">Working…</span>';
   const run = (fileRun = { stop: false });
   $('#fileGo').disabled = true; $('#fileStop').hidden = false;
   try {
     setStatus('Reading the audio file…', 0.02);
     const audio = await decodeFile(fileObj);
+    if (S.fileEngine === 'deepgram') { await fileViaDeepgram(audio, run); return; }
     const parts = splitAudio(audio);
     await loadModel(S.fileModel);
     const t0 = performance.now();
@@ -549,9 +679,31 @@ $('#fileGo').onclick = async () => {
     fileRun = null; $('#fileGo').disabled = false; $('#fileStop').hidden = true;
   }
 };
+async function fileViaDeepgram(audio, run) {
+  let failed = null;
+  const dg = openDeepgram({
+    onFinal: (t, m) => { t = clean(t); if (t) addFileLine(m.start, m.start + m.duration, t); },
+    onClose: (e, opened) => { if (!opened) failed = 'Could not connect to Deepgram. Check your key with "Test key" on the Live captions tab.'; },
+  }, S.fileLang === 'auto' ? S.lang : S.fileLang);
+  run.dg = dg;
+  const step = SR16 / 2; // half a second of audio every 25 ms = about 20x real time
+  for (let i = 0; i < audio.length; i += step) {
+    if (run.stop || failed || dg.ws.readyState > 1) break;
+    dg.push(audio.subarray(i, i + step));
+    if (i % (SR16 * 10) < step) setStatus(`Listening… ${clock(i / SR16)} of ${clock(audio.length / SR16)}`, i / audio.length);
+    await sleep(25);
+  }
+  if (run.stop) { dg.close(); return; }
+  setStatus('Finishing the last words…', 0.99);
+  await dg.finish();
+  if (failed) { setStatus(failed, 0); return; }
+  setStatus(`Done · ${fileLines.length} lines`, 1); hideStatus(2500);
+  if (!fileLines.length) $('#transcript').innerHTML = '<span class="hint">No clear English speech was heard in this file.</span>';
+}
 $('#fileStop').onclick = () => {
   if (!fileRun) return;
-  fileRun.stop = true; resetWorker();
+  fileRun.stop = true;
+  if (fileRun.dg) fileRun.dg.close(); else resetWorker();
   setStatus('Stopped. What was done so far is kept below.', 0); hideStatus(3000);
 };
 const fileText = () => fileLines.map((l) => (S.fileTs ? `[${clock(l.start)}] ` : '') + l.text).join('\n');
@@ -607,6 +759,27 @@ function undo() {
 async function startDict() {
   if (dict) return stopDict();
   const btn = $('#dictGo');
+  if (S.dictEngine === 'deepgram') {
+    if (needKey()) return;
+    let stream;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch { setStatus('Microphone permission was blocked. Click the icon left of the web address and allow the microphone.', 0); return; }
+    const me = (dict = { stream });
+    me.dg = openDeepgram({
+      onOpen: () => { $('#dictState').innerHTML = '<span class="live-dot"></span>Listening… talk now'; },
+      onFinal: (t) => { $('#dictInterim').textContent = ''; if (t) insertText(t); }, // also keeps the last words after Stop
+      onInterim: (t) => { if (dict === me) $('#dictInterim').textContent = t; },
+      onClose: (e, opened) => {
+        if (dict !== me) return;
+        setStatus(opened ? 'Lost the connection to Deepgram. Press Start talking again.' : 'Could not connect to Deepgram. Check your key with "Test key" on the Live captions tab.', 0);
+        stopDict();
+      },
+    });
+    me.cap = await capture(stream, (x) => me.dg.push(x));
+    $('#dictState').textContent = 'Connecting…';
+    btn.textContent = 'Stop'; btn.className = 'btn stop';
+    return;
+  }
   if (S.dictEngine === 'browser' && SpeechRec) {
     dict = { rec: startBrowserRec(S.lang, {
       onFinal: (t) => insertText(t),
@@ -616,7 +789,7 @@ async function startDict() {
     $('#dictState').innerHTML = '<span class="live-dot"></span>Listening… talk now';
   } else {
     if (S.dictEngine === 'browser') toast('No built-in speech here. Using Whisper.');
-    if (live && !live.useBrowser) { toast('Stop live captions first.'); return; }
+    if (live && live.engine === 'whisper') { toast('Stop live captions first.'); return; }
     let stream;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
     catch { setStatus('Microphone permission was blocked. Click the lock icon in the address bar and allow it.', 0); return; }
@@ -634,7 +807,8 @@ async function stopDict() {
   $('#dictInterim').textContent = ''; $('#dictState').textContent = '';
   if (!d) return;
   if (d.rec) { d.rec.stop(); return; }
-  d.cap.close(); d.stream.getTracks().forEach((t) => t.stop());
+  d.cap && d.cap.close(); d.stream.getTracks().forEach((t) => t.stop());
+  if (d.dg) { d.dg.finish().catch(() => {}); return; }
   const audio = d.buf.get();
   if (audio.length < SR16 * 0.3) return;
   btn.disabled = true; $('#dictState').textContent = 'Turning speech into text…';
