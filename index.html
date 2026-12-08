@@ -4,145 +4,196 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>HearIt Captions</title>
-<meta name="description" content="Live captions for anything your computer plays, audio file transcription, and speech-to-text. Runs on your device.">
-<meta name="theme-color" content="#0f1115">
+<meta name="description" content="Live captions for anything your computer plays, audio file transcription, and speech-to-text.">
+<meta name="theme-color" content="#060912">
 <link rel="manifest" href="manifest.webmanifest">
-<link rel="icon" href="icons/icon-192.png">
-<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Cdefs%3E%3ClinearGradient id='g' x1='0' y1='0' x2='1' y2='1'%3E%3Cstop offset='0' stop-color='%237cf3ff'/%3E%3Cstop offset='1' stop-color='%237c8cff'/%3E%3C/linearGradient%3E%3C/defs%3E%3Crect width='64' height='64' rx='16' fill='%23070b16'/%3E%3Cpath d='M12 34c4 0 4-10 8-10s4 16 8 16 4-22 8-22 4 26 8 26 4-14 8-14' fill='none' stroke='url(%23g)' stroke-width='4.5' stroke-linecap='round'/%3E%3C/svg%3E">
+<link rel="apple-touch-icon" href="icon-192.png">
 <link rel="preconnect" href="https://fonts.googleapis.com">
-<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&family=Space+Grotesk:wght@600;700&display=swap" rel="stylesheet">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@300;400;500;600;700&display=swap" rel="stylesheet">
 <style>
+/*
+  VOICE   calm, precise, quietly impressive — a premium device UI, not a game HUD
+  IDEA    a pane of frosted glass floating over slow northern-lights color, with a living sound wave
+  PICTURE the caption stage: a glowing waveform that breathes with the audio, captions rising out of blur
+  COLOUR  near-black navy ground, aurora of aqua + periwinkle with a soft coral warmth; white glass
+  TYPE    Geist throughout, light weights for big type, tight tracking
+*/
 :root{
-  --bg:#0f1115;--panel:#171a21;--panel2:#1e222b;--line:#2a2f3a;--ink:#eef0f4;--mute:#9aa3b2;
-  --acc:#ffd23f;--acc-ink:#15130a;--good:#3ddc97;--bad:#ff6b6b;
+  --bg:#060912;--ink:#f3f6ff;--mute:rgba(226,233,255,.58);--faint:rgba(226,233,255,.38);
+  --glass:rgba(255,255,255,.055);--glass2:rgba(255,255,255,.09);--edge:rgba(255,255,255,.11);--edge2:rgba(255,255,255,.2);
+  --a1:#7cf3ff;--a2:#7c8cff;--warm:#ff9a8b;--good:#6ef0c2;
+  --grad:linear-gradient(135deg,var(--a1),var(--a2));
   --cap-size:34px;--cap-lines:3;--cap-fg:#ffffff;--cap-bg:rgba(0,0,0,.85);
+  --r:22px;--ease:cubic-bezier(.22,1,.36,1);
 }
 *{box-sizing:border-box;min-width:0}
-html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif}
+html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:400 16px/1.55 "Geist",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
 button,select,input,textarea{font:inherit;color:inherit}
-h1,h2,h3{font-family:"Space Grotesk",system-ui,sans-serif;line-height:1.1;margin:0}
-a{color:var(--acc)}
+h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.02em;line-height:1.1}
+a{color:var(--a1);text-decoration:none}a:hover{text-decoration:underline}
+::selection{background:rgba(124,243,255,.3)}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 
-/* header */
-header{display:flex;align-items:center;gap:16px;padding:14px max(4vw,16px);border-bottom:1px solid var(--line);flex-wrap:wrap}
-.logo{display:flex;align-items:center;gap:10px}
-.logo img{width:36px;height:36px;border-radius:9px}
-.logo h1{font-size:22px}
-nav{display:flex;gap:6px;margin-left:auto;flex-wrap:wrap}
-nav button{background:transparent;border:1px solid var(--line);padding:10px 16px;border-radius:999px;cursor:pointer;min-height:44px}
-nav button[aria-selected=true]{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700}
-#installBtn{display:none;background:var(--good);color:#06140d;border:0;font-weight:700}
+/* aurora backdrop */
+.aurora{position:fixed;inset:0;z-index:-1;overflow:hidden;background:radial-gradient(120% 80% at 50% 120%,#0d1430 0%,var(--bg) 60%)}
+.aurora i{position:absolute;border-radius:50%;filter:blur(90px);opacity:.75;mix-blend-mode:screen;animation:drift 26s var(--ease) infinite alternate}
+.aurora i:nth-child(1){width:52vw;height:52vw;left:-12vw;top:-18vw;background:radial-gradient(circle,#2bd6ff 0%,transparent 65%)}
+.aurora i:nth-child(2){width:46vw;height:46vw;right:-14vw;top:-6vw;background:radial-gradient(circle,#5d6bff 0%,transparent 65%);animation-duration:32s;animation-delay:-8s}
+.aurora i:nth-child(3){width:38vw;height:38vw;left:38vw;bottom:-22vw;background:radial-gradient(circle,#ff8a8a 0%,transparent 65%);opacity:.28;animation-duration:38s;animation-delay:-14s}
+@keyframes drift{0%{transform:translate(0,0) scale(1)}50%{transform:translate(6vw,4vw) scale(1.12)}100%{transform:translate(-4vw,7vw) scale(.94)}}
+.aurora::after{content:"";position:absolute;inset:0;background-image:linear-gradient(rgba(255,255,255,.025) 1px,transparent 1px),linear-gradient(90deg,rgba(255,255,255,.025) 1px,transparent 1px);background-size:64px 64px;mask-image:radial-gradient(70% 60% at 50% 30%,#000,transparent)}
 
-main{padding:20px max(4vw,16px) 60px;max-width:1240px;margin:0 auto}
-.tab{display:none}.tab.on{display:block}
-
-/* status */
-#status{display:none;margin-bottom:16px;padding:12px 14px;border-radius:12px;background:var(--panel2);border:1px solid var(--line)}
-#status.on{display:block}
-#status .bar{height:8px;background:var(--line);border-radius:9px;overflow:hidden;margin-top:8px}
-#status .bar i{display:block;height:100%;width:0;background:var(--acc);transition:width .2s}
-
-/* layout */
-.grid{display:grid;grid-template-columns:minmax(0,1fr) 340px;gap:20px}
-@media (max-width:900px){.grid{grid-template-columns:minmax(0,1fr)}}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:18px}
-.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
-.btn{background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:10px 16px;min-height:44px;cursor:pointer}
-.btn:hover{border-color:var(--mute)}
-.btn.primary{background:var(--acc);color:var(--acc-ink);border-color:var(--acc);font-weight:700}
-.btn.stop{background:var(--bad);color:#1a0505;border-color:var(--bad);font-weight:700}
-.btn:disabled{opacity:.45;cursor:not-allowed}
-:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
-.hint{color:var(--mute);font-size:14px}
-
-/* caption stage */
-.stage{position:relative;min-height:340px;border-radius:16px;background:
-  radial-gradient(120% 90% at 20% 0%,#273044 0%,#12151c 60%) ;border:1px solid var(--line);display:flex;flex-direction:column;justify-content:flex-end;padding:18px;overflow:hidden}
-.stage.top{justify-content:flex-start}
-.stage .idle{position:absolute;inset:0;display:grid;place-items:center;text-align:center;padding:24px;color:var(--mute)}
-.stage .idle b{display:block;color:var(--ink);font-family:"Space Grotesk",system-ui,sans-serif;font-size:24px;margin-bottom:6px}
-.caps{align-self:center;max-width:100%;background:var(--cap-bg);color:var(--cap-fg);font-size:var(--cap-size);line-height:1.3;padding:.3em .6em;border-radius:10px;font-weight:700;overflow:hidden;max-height:calc(var(--cap-size)*1.3*var(--cap-lines) + .6em);display:flex;flex-direction:column;justify-content:flex-end}
-.caps:empty{display:none}
-.caps .interim{opacity:.6}
-.live-dot{display:inline-block;width:10px;height:10px;border-radius:50%;background:var(--bad);margin-right:6px;animation:pulse 1.2s infinite}
-@keyframes pulse{50%{opacity:.3}}
-.meter{height:6px;background:var(--line);border-radius:6px;overflow:hidden;flex:1;min-width:80px}
-.meter i{display:block;height:100%;width:0;background:var(--good)}
-
-/* settings */
-.set{display:grid;gap:14px}
-.set label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
-.set label>span{display:flex;justify-content:space-between;color:var(--ink);font-size:15px}
-.set select,.set input[type=text],.set input[type=password],textarea{background:var(--panel2);border:1px solid var(--line);border-radius:10px;padding:10px;min-height:44px;font-size:16px}
-.set input[type=range]{accent-color:var(--acc);width:100%;min-height:28px}
-.check{display:flex!important;grid-template-columns:none;align-items:center;gap:10px;color:var(--ink)!important}
-.check input{width:22px;height:22px;accent-color:var(--acc)}
-details.adv summary{cursor:pointer;color:var(--acc);font-weight:700;min-height:32px}
-details.adv[open] summary{margin-bottom:10px}
-.seg{display:flex;border:1px solid var(--line);border-radius:12px;overflow:hidden}
-.seg button{flex:1;background:transparent;border:0;padding:10px 8px;min-height:44px;cursor:pointer;color:var(--mute)}
-.seg button[aria-pressed=true]{background:var(--panel2);color:var(--ink);font-weight:700;box-shadow:inset 0 -3px 0 var(--acc)}
-
-/* history */
-.history{max-height:260px;overflow:auto;margin-top:12px;font-size:15px;color:var(--mute);white-space:pre-wrap}
-
-/* file tab */
-.drop{display:block;border:2px dashed var(--line);border-radius:16px;padding:40px 20px;text-align:center;cursor:pointer;background:var(--panel)}
-.drop.over{border-color:var(--acc);background:#1f2230}
-.drop b{display:block;font-family:"Space Grotesk",system-ui,sans-serif;font-size:22px;color:var(--ink);margin-bottom:4px}
-.transcript{margin-top:16px;display:grid;gap:2px;max-height:60vh;overflow:auto}
-.transcript .ln{display:grid;grid-template-columns:72px minmax(0,1fr);gap:10px;padding:6px 8px;border-radius:8px;cursor:pointer}
-.transcript .ln:hover{background:var(--panel2)}
-.transcript .ln time{color:var(--acc);font-variant-numeric:tabular-nums;white-space:nowrap}
-.transcript.nots .ln{grid-template-columns:minmax(0,1fr)}.transcript.nots time{display:none}
-audio{width:100%;margin-top:12px}
-
-/* dictation */
-#dictText{width:100%;min-height:320px;resize:vertical;font-size:20px;line-height:1.5;padding:16px}
-.interimBox{min-height:28px;color:var(--mute);font-style:italic;margin-top:8px}
-kbd{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:1px 6px;font-size:13px}
-.toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:10px 18px;border-radius:999px;font-weight:700;opacity:0;pointer-events:none;transition:opacity .2s;z-index:9}
-.toast.on{opacity:1}
+/* glass */
+.glass{background:linear-gradient(180deg,rgba(255,255,255,.075),rgba(255,255,255,.035));border:1px solid var(--edge);border-radius:var(--r);
+  backdrop-filter:blur(22px) saturate(140%);-webkit-backdrop-filter:blur(22px) saturate(140%);
+  box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 20px 60px -20px rgba(0,0,0,.6)}
 </style>
 </head>
 <body>
+<div class="aurora" aria-hidden="true"><i></i><i></i><i></i></div>
+
+<style>
+header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;padding:14px max(4vw,16px);flex-wrap:wrap;
+  background:linear-gradient(180deg,rgba(6,9,18,.75),rgba(6,9,18,.35));backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);border-bottom:1px solid rgba(255,255,255,.06)}
+.logo{display:flex;align-items:center;gap:12px}
+.logo svg{width:38px;height:38px;filter:drop-shadow(0 0 14px rgba(124,243,255,.35))}
+.logo h1{font-size:19px;font-weight:600}
+.logo h1 span{color:var(--mute);font-weight:400}
+nav{display:flex;gap:4px;margin-left:auto;padding:5px;border-radius:999px;background:rgba(255,255,255,.05);border:1px solid var(--edge);flex-wrap:wrap}
+nav button{position:relative;background:transparent;border:0;padding:9px 18px;border-radius:999px;cursor:pointer;min-height:42px;color:var(--mute);font-weight:500;transition:color .3s var(--ease),background .3s var(--ease)}
+nav button:hover{color:var(--ink)}
+nav button[aria-selected=true]{color:var(--ink);background:rgba(255,255,255,.12);box-shadow:inset 0 1px 0 rgba(255,255,255,.15),0 4px 18px -6px rgba(124,243,255,.45)}
+#installBtn{display:none;margin-left:8px;color:#06121a;background:var(--grad);font-weight:600;box-shadow:0 6px 24px -8px rgba(124,243,255,.7)}
+@media (max-width:760px){nav{margin-left:0;width:100%;justify-content:space-between}nav button{flex:1;padding:9px 8px;font-size:14px}}
+</style>
 <header>
-  <div class="logo"><img src="icons/icon-192.png" alt=""><h1>HearIt Captions</h1></div>
+  <div class="logo">
+    <svg viewBox="0 0 64 64" aria-hidden="true"><defs><linearGradient id="lg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#7cf3ff"/><stop offset="1" stop-color="#7c8cff"/></linearGradient></defs>
+      <rect x="1" y="1" width="62" height="62" rx="17" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.18)"/>
+      <path d="M12 34c4 0 4-10 8-10s4 16 8 16 4-22 8-22 4 26 8 26 4-14 8-14" fill="none" stroke="url(#lg)" stroke-width="4.5" stroke-linecap="round"/></svg>
+    <h1>HearIt <span>Captions</span></h1>
+  </div>
   <nav role="tablist">
     <button role="tab" data-tab="live" aria-selected="true">Live captions</button>
-    <button role="tab" data-tab="file" aria-selected="false">Audio file → text</button>
+    <button role="tab" data-tab="file" aria-selected="false">Audio to text</button>
     <button role="tab" data-tab="dict" aria-selected="false">Speech to text</button>
     <button id="installBtn">Install app</button>
   </nav>
 </header>
 
+<style>
+main{padding:22px max(4vw,16px) 70px;max-width:1280px;margin:0 auto}
+.tab{display:none}.tab.on{display:block;animation:rise .55s var(--ease)}
+@keyframes rise{from{opacity:0;transform:translateY(10px);filter:blur(6px)}to{opacity:1;transform:none;filter:none}}
+#status{display:none;margin-bottom:16px;padding:13px 16px}
+#status.on{display:block;animation:rise .4s var(--ease)}
+#statusText{font-size:15px}
+#status .bar{height:4px;background:rgba(255,255,255,.08);border-radius:9px;overflow:hidden;margin-top:10px}
+#status .bar i{display:block;height:100%;width:0;background:var(--grad);border-radius:9px;transition:width .4s var(--ease);box-shadow:0 0 12px var(--a1)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 360px;gap:20px;align-items:start}
+@media (max-width:960px){.grid{grid-template-columns:minmax(0,1fr)}}
+.card{padding:20px}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.btn{position:relative;background:rgba(255,255,255,.07);border:1px solid var(--edge);border-radius:14px;padding:10px 18px;min-height:44px;cursor:pointer;font-weight:500;
+  transition:transform .25s var(--ease),background .25s var(--ease),border-color .25s var(--ease),box-shadow .25s var(--ease)}
+.btn:hover{background:rgba(255,255,255,.12);border-color:var(--edge2);transform:translateY(-1px)}
+.btn:active{transform:translateY(0) scale(.98)}
+.btn.primary{border:0;color:#06121a;font-weight:600;background:var(--grad);box-shadow:0 10px 30px -10px rgba(124,243,255,.75),inset 0 1px 0 rgba(255,255,255,.5)}
+.btn.primary:hover{box-shadow:0 14px 38px -10px rgba(124,243,255,.95),inset 0 1px 0 rgba(255,255,255,.5)}
+.btn.stop{border:0;color:#2a0a0a;font-weight:600;background:linear-gradient(135deg,#ffb199,#ff7e8a);box-shadow:0 10px 30px -10px rgba(255,126,138,.8)}
+.btn:disabled{opacity:.4;cursor:not-allowed;transform:none}
+.btn.big{min-height:52px;padding:12px 26px;font-size:17px;border-radius:16px}
+:focus-visible{outline:2px solid var(--a1);outline-offset:3px}
+.hint{color:var(--mute);font-size:14px}
+h3{font-size:17px}
+</style>
+
 <main>
-  <div id="status"><div id="statusText">Loading…</div><div class="bar"><i id="statusBar"></i></div></div>
+  <div id="status" class="glass"><div id="statusText">Loading…</div><div class="bar"><i id="statusBar"></i></div></div>
 
   <!-- LIVE -->
+  <style>
+  .stage{position:relative;min-height:400px;border-radius:28px;overflow:hidden;display:flex;flex-direction:column;justify-content:flex-end;padding:22px;
+    background:radial-gradient(90% 70% at 50% 0%,rgba(124,140,255,.16),transparent 70%),linear-gradient(180deg,rgba(255,255,255,.06),rgba(255,255,255,.02));
+    border:1px solid var(--edge);box-shadow:inset 0 1px 0 rgba(255,255,255,.12),0 30px 80px -30px rgba(0,0,0,.8)}
+  .stage.top{justify-content:flex-start}
+  .stage:fullscreen{border-radius:0;background:#05070d;padding:4vw}
+  #viz{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+  .stage .idle{position:absolute;inset:0;display:grid;place-items:end center;padding-bottom:16%!important;text-align:center;padding:24px;color:var(--mute);transition:opacity .5s var(--ease)}
+  .stage .idle b{display:block;color:var(--ink);font-size:clamp(26px,3.4vw,40px);font-weight:300;letter-spacing:-.03em;margin-bottom:8px}
+  .caps{position:relative;align-self:center;width:min(100%,1000px);background:var(--cap-bg);color:var(--cap-fg);font-size:var(--cap-size);line-height:1.32;
+    padding:.35em .7em;border-radius:18px;font-weight:600;letter-spacing:-.01em;overflow:hidden;
+    max-height:calc(var(--cap-size)*1.32*var(--cap-lines) + .7em);display:flex;flex-direction:column;justify-content:flex-end;
+    backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border:1px solid rgba(255,255,255,.1);box-shadow:0 20px 50px -20px rgba(0,0,0,.7)}
+  .caps:empty{display:none}
+  .caps .ph{animation:capIn .6s var(--ease)}
+  .caps .interim{opacity:.55}
+  @keyframes capIn{from{opacity:0;filter:blur(8px);transform:translateY(6px)}to{opacity:1;filter:none;transform:none}}
+  .controls{margin-top:16px;padding:10px;border-radius:20px;display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+  .live-dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:var(--good);margin-right:8px;box-shadow:0 0 0 0 rgba(110,240,194,.6);animation:ping 1.6s infinite}
+  @keyframes ping{0%{box-shadow:0 0 0 0 rgba(110,240,194,.55)}100%{box-shadow:0 0 0 10px rgba(110,240,194,0)}}
+  #liveState{margin-left:auto;padding-right:8px}
+  #meterWrap{display:none}
+  .history{max-height:240px;overflow:auto;margin-top:12px;font-size:15px;color:var(--mute);white-space:pre-wrap;line-height:1.7}
+  </style>
   <section class="tab on" id="tab-live">
     <div class="grid">
       <div>
         <div class="stage" id="stage">
-          <div class="idle" id="idle"><div><b>Captions show up here</b>Pick a sound source on the right, then press Start.<br>Use <b style="display:inline;font-size:inherit">Pop out</b> to float captions over other apps.</div></div>
+          <canvas id="viz"></canvas>
+          <div class="idle" id="idle"><div><b>Hear everything.</b>Pick what to listen to, then press Start.<br>Pop out floats captions over any app.</div></div>
           <div class="caps" id="caps"></div>
         </div>
-        <div class="row" style="margin-top:14px">
-          <button class="btn primary" id="liveStart">Start captions</button>
-          <button class="btn" id="popBtn" title="Floating caption window that stays on top">Pop out captions</button>
+        <div class="controls glass">
+          <button class="btn primary big" id="liveStart">Start captions</button>
+          <button class="btn" id="popBtn" title="Floating caption window that stays on top">Pop out</button>
           <button class="btn" id="fsBtn">Full screen</button>
           <span id="liveState" class="hint"></span>
-          <div class="meter" title="Sound level"><i id="meter"></i></div>
+          <span id="meterWrap"><i id="meter"></i></span>
         </div>
-        <div class="card" style="margin-top:16px">
-          <div class="row" style="justify-content:space-between"><h3>Transcript so far</h3>
+        <div class="card glass" style="margin-top:16px">
+          <div class="row" style="justify-content:space-between"><h3>Transcript</h3>
             <div class="row"><button class="btn" id="histCopy">Copy</button><button class="btn" id="histSave">Save .txt</button><button class="btn" id="histClear">Clear</button></div></div>
-          <div class="history" id="history"><span class="hint">Everything that gets captioned is saved here while the app is open.</span></div>
+          <div class="history" id="history"><span class="hint">Everything captioned is collected here while the app is open.</span></div>
         </div>
       </div>
 
-      <aside class="card set" id="liveSettings">
+      <style>
+      .set{display:grid;gap:16px}.set p{margin:0}
+      .set label{display:grid;gap:7px;font-size:13px;color:var(--mute);font-weight:500}
+      .set label>span{display:flex;justify-content:space-between;color:var(--ink);font-size:15px;font-weight:500}
+      .set label>span b{font-weight:500;color:var(--a1);font-variant-numeric:tabular-nums}
+      .set select,.set input[type=text],.set input[type=password],textarea{width:100%;background:rgba(0,0,0,.25);border:1px solid var(--edge);border-radius:14px;padding:11px 13px;min-height:46px;font-size:16px;color:var(--ink);transition:border-color .2s,box-shadow .2s}
+      .set select{appearance:none;-webkit-appearance:none;padding-right:38px;cursor:pointer;
+        background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='8'%3E%3Cpath d='M1 1l5 5 5-5' fill='none' stroke='%23a9b6ff' stroke-width='1.6' stroke-linecap='round'/%3E%3C/svg%3E");background-repeat:no-repeat;background-position:right 14px center}
+      .set select option{background:#0d1222;color:var(--ink)}
+      .set select:focus,.set input:focus,textarea:focus{outline:none;border-color:rgba(124,243,255,.55);box-shadow:0 0 0 4px rgba(124,243,255,.12)}
+      input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;cursor:pointer;--p:50%}
+      input[type=range]::-webkit-slider-runnable-track{height:6px;border-radius:9px;background:linear-gradient(90deg,var(--a1),var(--a2)) 0/var(--p) 100% no-repeat,rgba(255,255,255,.1)}
+      input[type=range]::-moz-range-track{height:6px;border-radius:9px;background:rgba(255,255,255,.1)}
+      input[type=range]::-moz-range-progress{height:6px;border-radius:9px;background:linear-gradient(90deg,var(--a1),var(--a2))}
+      input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;margin-top:-7px;border-radius:50%;background:#fff;box-shadow:0 0 0 5px rgba(124,243,255,.18),0 4px 12px rgba(0,0,0,.5);transition:box-shadow .2s}
+      input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radius:50%;background:#fff;box-shadow:0 0 0 5px rgba(124,243,255,.18)}
+      input[type=range]:hover::-webkit-slider-thumb{box-shadow:0 0 0 8px rgba(124,243,255,.25),0 4px 12px rgba(0,0,0,.5)}
+      .check{display:flex!important;align-items:center;gap:12px;color:var(--ink)!important;font-size:15px!important;cursor:pointer;justify-content:space-between}
+      .check input{order:2;flex:none;-webkit-appearance:none;appearance:none;width:46px;height:28px;border-radius:999px;background:rgba(255,255,255,.12);border:1px solid var(--edge);position:relative;cursor:pointer;transition:background .3s var(--ease)}
+      .check input::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:#fff;box-shadow:0 2px 6px rgba(0,0,0,.4);transition:transform .35s var(--ease)}
+      .check input:checked{background:var(--grad);border-color:transparent}
+      .check input:checked::after{transform:translateX(18px)}
+      details.adv summary{cursor:pointer;color:var(--ink);font-weight:500;min-height:36px;display:flex;align-items:center;gap:8px;list-style:none}
+      details.adv summary::-webkit-details-marker{display:none}
+      details.adv summary::before{content:"";width:8px;height:8px;border-right:1.6px solid var(--a1);border-bottom:1.6px solid var(--a1);transform:rotate(-45deg);transition:transform .3s var(--ease)}
+      details.adv[open] summary::before{transform:rotate(45deg)}
+      details.adv[open] summary{margin-bottom:14px}
+      .seg{display:flex;padding:4px;border-radius:16px;background:rgba(0,0,0,.25);border:1px solid var(--edge)}
+      .seg button{flex:1;background:transparent;border:0;padding:9px 8px;min-height:40px;border-radius:12px;cursor:pointer;color:var(--mute);font-weight:500;transition:all .3s var(--ease)}
+      .seg button[aria-pressed=true]{background:rgba(255,255,255,.13);color:var(--ink);box-shadow:inset 0 1px 0 rgba(255,255,255,.15)}
+      .keybox{padding:14px;border-radius:16px;background:rgba(124,243,255,.05);border:1px solid rgba(124,243,255,.16)}
+      hr.soft{border:0;height:1px;background:var(--edge);margin:2px 0}
+      </style>
+      <aside class="card glass set" id="liveSettings">
         <h3>Settings</h3>
         <label>Listen to
           <div class="seg" id="srcSeg">
@@ -150,22 +201,20 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
             <button data-v="mic" aria-pressed="false">Microphone</button>
           </div>
         </label>
-        <label>Caption engine
+        <label>Engine
           <select id="engine">
-            <option value="deepgram">Best: Deepgram Nova-3 (fast, needs free key)</option>
-            <option value="whisper">Offline: Whisper on your computer</option>
-            <option value="browser">Chrome built-in (mic only)</option>
+            <option value="deepgram">Deepgram Nova-3 · fastest, most accurate</option>
+            <option value="whisper">Whisper · offline on this computer</option>
+            <option value="browser">Chrome built-in · mic only</option>
           </select>
         </label>
-        <div id="dgBox" class="set" style="gap:8px">
+        <div id="dgBox" class="set keybox" style="gap:10px">
           <label>Deepgram key
             <input type="password" id="dgKey" autocomplete="off" spellcheck="false" placeholder="Paste your key here"></label>
-          <span class="hint">Free: <a href="https://console.deepgram.com/signup" target="_blank" rel="noopener">make a Deepgram account</a>, then go to API Keys and create one. Your key is only saved in this browser, never in the website files.</span>
+          <span class="hint">Free: <a href="https://console.deepgram.com/signup" target="_blank" rel="noopener">make a Deepgram account</a> → API Keys → create one. It's saved only in this browser.</span>
           <div class="row"><button class="btn" id="dgTest">Test key</button><span class="hint" id="dgTestOut"></span></div>
         </div>
-        <label class="check"><input type="checkbox" id="showInterim"> Show words instantly (they may fix themselves)</label>
-        <label class="check"><input type="checkbox" id="skipUnclear"> Skip non-English or unclear speech</label>
-        <label id="liveModelBox">Model (bigger = better hearing, slower)
+        <label id="liveModelBox">Whisper model
           <select id="liveModel">
             <option value="onnx-community/whisper-tiny.en">Tiny · fastest · ~40 MB</option>
             <option value="onnx-community/whisper-base.en" selected>Base · balanced · ~80 MB</option>
@@ -173,10 +222,11 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
             <option value="onnx-community/whisper-base">Base · other languages</option>
           </select>
         </label>
+        <label class="check">Skip non-English or unclear speech <input type="checkbox" id="skipUnclear"></label>
+        <label class="check">Show words instantly (may fix themselves) <input type="checkbox" id="showInterim"></label>
+        <hr class="soft">
         <label><span>Caption delay <b id="delayV"></b></span>
           <input type="range" id="delay" min="0" max="10" step="0.5"></label>
-        <label><span>Update speed <b id="updV"></b></span>
-          <input type="range" id="upd" min="0.4" max="3" step="0.1"></label>
         <label><span>Text size <b id="sizeV"></b></span>
           <input type="range" id="size" min="16" max="72" step="2"></label>
         <label><span>Lines shown <b id="linesV"></b></span>
@@ -191,22 +241,24 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
                 <option value="ko">Korean</option><option value="zh">Chinese</option><option value="hi">Hindi</option>
                 <option value="ar">Arabic</option><option value="ru">Russian</option><option value="tl">Tagalog</option>
               </select></label>
-            <label>Caption colors
+            <label>Caption style
               <select id="theme">
-                <option value="wb">White on black</option><option value="yb">Yellow on black</option>
-                <option value="bw">Black on white</option><option value="clear">White, see-through</option>
+                <option value="wb">White on dark glass</option><option value="yb">Yellow on dark glass</option>
+                <option value="bw">Dark on white</option><option value="clear">White, see-through</option>
               </select></label>
             <label>Position
               <select id="pos"><option value="bottom">Bottom</option><option value="top">Top</option></select></label>
-            <label><span>Longest piece of audio per caption <b id="segV"></b></span>
-              <input type="range" id="seg" min="3" max="20" step="1"></label>
             <label><span>Clear captions after silence <b id="clearV"></b></span>
               <input type="range" id="clearAfter" min="0" max="30" step="1"></label>
-            <label class="check"><input type="checkbox" id="sounds"> Show sound labels like [music]</label>
-            <label class="check"><input type="checkbox" id="mask"> Hide swear words (f***)</label>
-            <label class="check"><input type="checkbox" id="gpu"> Use graphics card (faster, if it works)</label>
-            <label>Word fixes, one per line: <i>heard = meant</i>
-              <textarea id="fixes" rows="4" placeholder="rise = rizz&#10;no cap = no cap&#10;gyat = gyatt"></textarea></label>
+            <label id="updBox"><span>Whisper update speed <b id="updV"></b></span>
+              <input type="range" id="upd" min="0.4" max="3" step="0.1"></label>
+            <label id="segBox"><span>Whisper longest caption <b id="segV"></b></span>
+              <input type="range" id="seg" min="3" max="20" step="1"></label>
+            <label class="check">Show sound labels like [music] <input type="checkbox" id="sounds"></label>
+            <label class="check">Hide swear words <input type="checkbox" id="mask"></label>
+            <label class="check">Use graphics card for Whisper <input type="checkbox" id="gpu"></label>
+            <label>Word fixes and slang, one per line: <i>heard = meant</i>
+              <textarea id="fixes" rows="4" placeholder="rise = rizz&#10;gyat = gyatt&#10;skibbidy = skibidi"></textarea></label>
             <button class="btn" id="resetSet">Reset settings</button>
           </div>
         </details>
@@ -215,83 +267,113 @@ kbd{background:var(--panel2);border:1px solid var(--line);border-radius:6px;padd
   </section>
 
   <!-- FILE -->
+  <style>
+  .drop{position:relative;display:block;border-radius:28px;padding:56px 24px;text-align:center;cursor:pointer;overflow:hidden;transition:transform .35s var(--ease),box-shadow .35s var(--ease)}
+  .drop::before{content:"";position:absolute;inset:0;border-radius:inherit;padding:1.5px;background:conic-gradient(from var(--ang,0deg),var(--a1),var(--a2),var(--warm),var(--a1));
+    -webkit-mask:linear-gradient(#000 0 0) content-box,linear-gradient(#000 0 0);-webkit-mask-composite:xor;mask-composite:exclude;opacity:.45;transition:opacity .3s}
+  .drop:hover,.drop.over{transform:translateY(-2px);box-shadow:0 30px 70px -30px rgba(124,243,255,.4)}
+  .drop:hover::before,.drop.over::before{opacity:1}
+  .drop .orb{width:64px;height:64px;margin:0 auto 16px;border-radius:50%;display:grid;place-items:center;background:radial-gradient(circle at 30% 30%,rgba(255,255,255,.35),rgba(124,243,255,.15) 45%,rgba(124,140,255,.1));border:1px solid var(--edge2);box-shadow:0 0 40px rgba(124,243,255,.3)}
+  .drop b{display:block;font-size:clamp(22px,2.6vw,30px);font-weight:300;letter-spacing:-.03em;color:var(--ink);margin-bottom:6px}
+  .transcript{margin-top:12px;display:grid;gap:2px;max-height:60vh;overflow:auto}
+  .transcript .ln{display:grid;grid-template-columns:64px minmax(0,1fr);gap:12px;padding:8px 10px;border-radius:12px;cursor:pointer;transition:background .2s;animation:capIn .5s var(--ease)}
+  .transcript .ln:hover{background:rgba(255,255,255,.06)}
+  .transcript .ln time{color:var(--a1);font-variant-numeric:tabular-nums;white-space:nowrap;font-size:14px;padding-top:2px}
+  .transcript.nots .ln{grid-template-columns:minmax(0,1fr)}.transcript.nots time{display:none}
+  audio{width:100%;margin-top:14px;border-radius:999px;filter:invert(.9) hue-rotate(180deg) saturate(.6)}
+  </style>
   <section class="tab" id="tab-file">
     <div class="grid">
       <div>
-        <label class="drop" id="drop">
-          <b>Drop an MP3 here</b>
-          <span class="hint">or click to pick a file · also takes WAV, M4A, OGG, FLAC, MP4, WEBM video</span>
+        <label class="drop glass" id="drop">
+          <div class="orb"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="#e8fbff" stroke-width="1.8" stroke-linecap="round"><path d="M12 16V4M7 9l5-5 5 5M5 20h14"/></svg></div>
+          <b>Drop an audio file</b>
+          <span class="hint">or click to choose · MP3, WAV, M4A, OGG, FLAC, MP4, WEBM</span>
           <input type="file" id="fileIn" accept="audio/*,video/*,.mp3,.m4a,.wav,.ogg,.flac,.mp4,.webm" hidden>
         </label>
         <audio id="player" controls hidden></audio>
-        <div class="row" style="margin-top:14px">
-          <button class="btn primary" id="fileGo" disabled>Transcribe</button>
+        <div class="row" style="margin-top:16px">
+          <button class="btn primary big" id="fileGo" disabled>Transcribe</button>
           <button class="btn stop" id="fileStop" hidden>Stop</button>
           <span class="hint" id="fileName"></span>
         </div>
-        <div class="card" style="margin-top:16px">
+        <div class="card glass" style="margin-top:16px">
           <div class="row" style="justify-content:space-between"><h3>Transcript</h3>
-            <div class="row"><button class="btn" id="fCopy">Copy</button><button class="btn" id="fTxt">Save .txt</button><button class="btn" id="fSrt">Save subtitles .srt</button></div></div>
-          <div class="transcript" id="transcript"><span class="hint">Your words show up here. Click any line to jump to that part of the audio.</span></div>
+            <div class="row"><button class="btn" id="fCopy">Copy</button><button class="btn" id="fTxt">Save .txt</button><button class="btn" id="fSrt">Save .srt</button></div></div>
+          <div class="transcript" id="transcript"><span class="hint">Words appear here. Click any line to jump to that moment.</span></div>
         </div>
       </div>
-      <aside class="card set">
+      <aside class="card glass set">
         <h3>File settings</h3>
         <label>Engine
           <select id="fileEngine">
-            <option value="deepgram">Best: Deepgram Nova-3 (about 20× faster than the audio)</option>
-            <option value="whisper">Offline: Whisper on your computer</option>
+            <option value="deepgram">Deepgram Nova-3 · ~20× faster than real time</option>
+            <option value="whisper">Whisper · offline on this computer</option>
           </select></label>
-        <p class="hint" id="fileKeyHint" hidden>Add your Deepgram key on the Live captions tab first.</p>
+        <p class="hint" id="fileKeyHint" hidden>Add your Deepgram key in Live captions → Settings first.</p>
         <label id="fileModelBox">Whisper model
           <select id="fileModel">
             <option value="onnx-community/whisper-base.en">Base · quick · ~80 MB</option>
             <option value="onnx-community/whisper-small.en" selected>Small · great hearing · ~250 MB</option>
-            <option value="onnx-community/whisper-large-v3-turbo">Large Turbo · best, any language · big download</option>
+            <option value="onnx-community/whisper-large-v3-turbo">Large Turbo · best · big download</option>
             <option value="onnx-community/whisper-base">Base · other languages</option>
           </select></label>
-        <label>Language (for "other languages" and Large)
-          <select id="fileLang"><option value="auto">Detect automatically</option>
+        <label>Language
+          <select id="fileLang"><option value="auto">Same as live captions</option>
             <option value="en">English</option><option value="es">Spanish</option><option value="fr">French</option><option value="de">German</option>
             <option value="pt">Portuguese</option><option value="ja">Japanese</option><option value="ko">Korean</option><option value="zh">Chinese</option>
             <option value="hi">Hindi</option><option value="ar">Arabic</option><option value="ru">Russian</option><option value="tl">Tagalog</option></select></label>
-        <label class="check"><input type="checkbox" id="fileTs" checked> Show timestamps</label>
-        <p class="hint">Files never leave your computer. The model downloads once, then it's saved so next time is faster. Word fixes and swear filter from Live settings apply here too.</p>
+        <label class="check">Show timestamps <input type="checkbox" id="fileTs"></label>
+        <p class="hint">Word fixes, slang and the swear filter from Live settings apply here too.</p>
       </aside>
     </div>
   </section>
 
   <!-- DICTATION -->
+  <style>
+  .dictWrap{position:relative;border-radius:28px;padding:6px}
+  #dictText{width:100%;min-height:360px;resize:vertical;font-size:22px;line-height:1.6;padding:22px 24px;border:0;background:transparent;font-weight:400;letter-spacing:-.01em}
+  #dictText:focus{box-shadow:none}
+  .interimBox{min-height:30px;color:var(--a1);opacity:.75;padding:0 24px 16px;font-size:18px}
+  kbd{display:inline-block;background:rgba(255,255,255,.08);border:1px solid var(--edge);border-radius:8px;padding:2px 8px;font:500 13px "Geist",system-ui;margin:2px 0}
+  </style>
   <section class="tab" id="tab-dict">
     <div class="grid">
       <div>
-        <textarea id="dictText" placeholder="Press Start talking and your words appear here. You can also type and edit."></textarea>
-        <div class="interimBox" id="dictInterim"></div>
-        <div class="row" style="margin-top:10px">
-          <button class="btn primary" id="dictGo">Start talking</button>
+        <div class="dictWrap glass">
+          <textarea id="dictText" placeholder="Press Start talking. Your words appear here, and you can type and edit too."></textarea>
+          <div class="interimBox" id="dictInterim"></div>
+        </div>
+        <div class="controls glass">
+          <button class="btn primary big" id="dictGo">Start talking</button>
           <button class="btn" id="dCopy">Copy</button>
           <button class="btn" id="dSave">Save .txt</button>
           <button class="btn" id="dUndo">Undo</button>
           <button class="btn" id="dClear">Clear</button>
-          <span class="hint" id="dictState"></span>
+          <span class="hint" id="dictState" style="margin-left:auto"></span>
         </div>
       </div>
-      <aside class="card set">
-        <h3>Speech to text settings</h3>
+      <aside class="card glass set">
+        <h3>Speech to text</h3>
         <label>Engine
           <select id="dictEngine">
-            <option value="deepgram">Best: Deepgram Nova-3 (needs key)</option>
-            <option value="browser">Instant: Chrome built-in</option>
-            <option value="whisper">Accurate: Whisper (talk, then stop)</option>
+            <option value="deepgram">Deepgram Nova-3 · best</option>
+            <option value="browser">Chrome built-in · instant</option>
+            <option value="whisper">Whisper · offline, talk then stop</option>
           </select></label>
-        <label class="check"><input type="checkbox" id="cmds" checked> Voice commands</label>
+        <label class="check">Voice commands <input type="checkbox" id="cmds"></label>
         <p class="hint">Say <kbd>period</kbd> <kbd>comma</kbd> <kbd>question mark</kbd> <kbd>exclamation point</kbd> <kbd>new line</kbd> <kbd>new paragraph</kbd> <kbd>delete that</kbd></p>
-        <p class="hint">Shortcut: <kbd>Ctrl</kbd> + <kbd>Space</kbd> starts and stops talking.</p>
-        <p class="hint">The Chrome built-in engine sends audio to Google to turn it into text. Whisper keeps everything on your computer.</p>
+        <p class="hint">Shortcut: <kbd>Ctrl</kbd> + <kbd>Space</kbd> starts and stops.</p>
       </aside>
     </div>
   </section>
 </main>
+
+<style>
+.toast{position:fixed;left:50%;bottom:28px;transform:translate(-50%,12px);padding:12px 20px;border-radius:999px;font-weight:500;opacity:0;pointer-events:none;
+  transition:opacity .35s var(--ease),transform .35s var(--ease);z-index:9;background:rgba(20,26,44,.8);border:1px solid var(--edge2);backdrop-filter:blur(20px);-webkit-backdrop-filter:blur(20px);box-shadow:0 20px 50px -20px #000}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+</style>
 <div class="toast" id="toast"></div>
 <script type="module" src="app.js"></script>
 </body>

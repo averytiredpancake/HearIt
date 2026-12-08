@@ -61,7 +61,10 @@ function bindSettings() {
     if (!el) continue;
     if (el.type === 'checkbox') el.checked = !!S[key]; else el.value = S[key];
     const out = document.getElementById(key === 'clearAfter' ? 'clearV' : key + 'V');
-    const show = () => { if (out && LABELS[key]) out.textContent = LABELS[key](S[key]); };
+    const show = () => {
+      if (out && LABELS[key]) out.textContent = LABELS[key](S[key]);
+      if (el.type === 'range') el.style.setProperty('--p', ((el.value - el.min) / (el.max - el.min)) * 100 + '%');
+    };
     show();
     el.addEventListener(el.tagName === 'TEXTAREA' || el.type === 'range' ? 'input' : 'change', () => {
       S[key] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
@@ -86,6 +89,8 @@ function showEngineBits() {
   const usesDg = S.engine === 'deepgram' || S.fileEngine === 'deepgram' || S.dictEngine === 'deepgram';
   $('#dgBox').style.display = usesDg ? '' : 'none';
   $('#liveModelBox').style.display = S.engine === 'whisper' ? '' : 'none';
+  $('#updBox').style.display = S.engine === 'whisper' ? '' : 'none';
+  $('#segBox').style.display = S.engine === 'whisper' ? '' : 'none';
   $('#fileModelBox').style.display = S.fileEngine === 'whisper' ? '' : 'none';
   $('#fileKeyHint').hidden = !(S.fileEngine === 'deepgram' && !S.dgKey.trim());
 }
@@ -180,13 +185,14 @@ function makeWorker() {
   };
 }
 function ask(msg, transfer = []) {
+  if (!worker) makeWorker();
   const id = ++reqId;
   return new Promise((res, rej) => { pending.set(id, { res, rej }); worker.postMessage({ ...msg, id }, transfer); });
 }
 function resetWorker() {
-  worker.terminate();
+  if (worker) worker.terminate();
   for (const p of pending.values()) p.rej(new Error('stopped'));
-  pending.clear(); dl.clear(); makeWorker();
+  pending.clear(); dl.clear(); worker = null;
 }
 function loadModel(model) {
   setStatus('Getting the speech model ready…', 0.02);
@@ -389,20 +395,26 @@ let capLines = [], capInterim = '', lastShown = 0;
 const historyItems = [];
 let pipWin = null, pipCaps = null;
 
-function renderCaps() {
+function renderCaps(animateLast = false) {
   for (const box of [$('#caps'), pipCaps].filter(Boolean)) {
-    const span = document.createElement('span'); span.className = 'interim'; span.textContent = capInterim;
-    const body = document.createElement('span'); body.textContent = capLines.join(' ') + (capInterim ? ' ' : '');
-    box.replaceChildren(...(capLines.length || capInterim ? [body, span] : []));
+    if (!capLines.length && !capInterim) { box.replaceChildren(); continue; }
+    const wrap = document.createElement('div');
+    capLines.forEach((t, i) => {
+      const s = document.createElement('span'); s.textContent = t + ' ';
+      if (animateLast && i === capLines.length - 1) s.className = 'ph';
+      wrap.append(s);
+    });
+    if (capInterim) { const s = document.createElement('span'); s.className = 'interim'; s.textContent = capInterim; wrap.append(s); }
+    box.replaceChildren(wrap);
   }
-  $('#idle').style.display = live || capLines.length ? 'none' : '';
+  $('#idle').style.opacity = live || capLines.length ? '0' : '1';
 }
 function emit(kind, text) {
   const run = () => {
     if (kind === 'final') { capLines.push(text); if (capLines.length > 12) capLines.shift(); capInterim = ''; addHistory(text); }
     else capInterim = text;
     if (text) lastShown = Date.now();
-    renderCaps();
+    renderCaps(kind === 'final');
   };
   if (S.delay > 0) setTimeout(run, S.delay * 1000); else run();
 }
@@ -460,7 +472,7 @@ async function startLive() {
   live = { stream, engine, seg: new Buf(), lastSpeech: -1, floor: 0.01, busy: false, ready: false, retries: 0 };
   stream.getTracks().forEach((t) => t.addEventListener('ended', () => live && live.stream === stream && stopLive()));
   live.cap = await capture(stream, (x, rms) => {
-    $('#meter').style.width = Math.min(100, rms * 500) + '%';
+    level = rms;
     if (!live) return;
     if (live.engine === 'deepgram') { if (live.dg) live.dg.push(x); return; }
     if (live.engine !== 'whisper' || !live.ready) return;
@@ -545,7 +557,7 @@ function stopLive() {
   if (l.cap) l.cap.close();
   l.stream.getTracks().forEach((t) => t.stop());
   const btn = $('#liveStart'); btn.textContent = 'Start captions'; btn.className = 'btn primary'; btn.disabled = false;
-  $('#liveState').textContent = ''; $('#meter').style.width = '0';
+  $('#liveState').textContent = ''; level = 0;
   if (capInterim) { capInterim = ''; renderCaps(); }
 }
 
@@ -559,12 +571,13 @@ async function popOut() {
   } catch (e) { toast('Could not pop out: ' + e.message); return; }
   const d = pipWin.document;
   const link = d.createElement('link'); link.rel = 'stylesheet';
-  link.href = 'https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@700&display=swap';
+  link.href = 'https://fonts.googleapis.com/css2?family=Geist:wght@600&display=swap';
   const st = d.createElement('style');
   st.textContent = `html,body{margin:0;height:100%;background:var(--cap-bg);overflow:hidden}
-  .caps{box-sizing:border-box;height:100%;color:var(--cap-fg);font:700 var(--cap-size)/1.3 "Atkinson Hyperlegible",system-ui,sans-serif;
+  .caps{box-sizing:border-box;height:100%;color:var(--cap-fg);font:600 var(--cap-size)/1.32 "Geist",system-ui,sans-serif;letter-spacing:-.01em;
   padding:.3em .6em;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
-  .caps>span:first-child{display:block}.interim{opacity:.6}
+  .interim{opacity:.55}.ph{animation:capIn .6s cubic-bezier(.22,1,.36,1)}
+  @keyframes capIn{from{opacity:0;filter:blur(8px);transform:translateY(6px)}to{opacity:1;filter:none;transform:none}}
   .caps:empty::before{content:"Listening…";opacity:.45}`;
   d.head.append(link, st);
   pipCaps = d.createElement('div'); pipCaps.className = 'caps'; d.body.append(pipCaps);
@@ -775,7 +788,7 @@ async function startDict() {
         stopDict();
       },
     });
-    me.cap = await capture(stream, (x) => me.dg.push(x));
+    me.cap = await capture(stream, (x, rms) => { level = rms; me.dg.push(x); });
     $('#dictState').textContent = 'Connecting…';
     btn.textContent = 'Stop'; btn.className = 'btn stop';
     return;
@@ -796,7 +809,7 @@ async function startDict() {
     const buf = new Buf();
     dict = { stream, buf, whisper: true };
     loadModel(S.liveModel).catch(() => {});
-    dict.cap = await capture(stream, (x) => buf.push(x));
+    dict.cap = await capture(stream, (x, rms) => { level = rms; buf.push(x); });
     $('#dictState').innerHTML = '<span class="live-dot"></span>Recording… press Stop when done';
   }
   btn.textContent = 'Stop'; btn.className = 'btn stop';
@@ -829,6 +842,50 @@ document.addEventListener('keydown', (e) => {
   if (e.ctrlKey && e.code === 'Space' && $('#tab-dict').classList.contains('on')) { e.preventDefault(); startDict(); }
 });
 
+/* ---------------- living sound wave ---------------- */
+let level = 0;
+{
+  const cv = $('#viz'), g = cv.getContext('2d');
+  let w = 0, h = 0, amp = 0, t = 0;
+  const size = () => { const r = window.devicePixelRatio || 1; w = cv.clientWidth; h = cv.clientHeight; cv.width = w * r; cv.height = h * r; g.setTransform(r, 0, 0, r, 0, 0); };
+  const vizRO = new ResizeObserver(size); vizRO.observe(cv);
+  const still = matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const waves = [
+    { c: ['rgba(124,243,255,0)', 'rgba(124,243,255,.9)', 'rgba(124,140,255,0)'], k: 1.6, s: 1, p: 0, lw: 2.2 },
+    { c: ['rgba(124,140,255,0)', 'rgba(124,140,255,.7)', 'rgba(124,243,255,0)'], k: 2.3, s: -1.3, p: 1.7, lw: 1.6 },
+    { c: ['rgba(255,154,139,0)', 'rgba(255,154,139,.45)', 'rgba(255,154,139,0)'], k: 1.1, s: 0.7, p: 3.1, lw: 1.2 },
+  ];
+  function frame() {
+    if (document.hidden || !$('#tab-live').classList.contains('on')) { requestAnimationFrame(frame); return; }
+    const target = live ? Math.min(1, 0.12 + level * 9) : 0.08;
+    amp += (target - amp) * 0.12; level *= 0.9; t += still ? 0 : 0.016;
+    g.clearRect(0, 0, w, h);
+    const mid = h * (S.pos === 'top' ? 0.68 : 0.3);
+    g.globalCompositeOperation = 'lighter';
+    for (const v of waves) {
+      const grad = g.createLinearGradient(0, 0, w, 0);
+      grad.addColorStop(0, v.c[0]); grad.addColorStop(0.5, v.c[1]); grad.addColorStop(1, v.c[2]);
+      g.strokeStyle = grad; g.lineWidth = v.lw; g.shadowColor = v.c[1]; g.shadowBlur = 18;
+      g.beginPath();
+      for (let x = 0; x <= w; x += 4) {
+        const u = x / w, env = Math.sin(Math.PI * u) ** 2;
+        const y = mid + Math.sin(u * Math.PI * 2 * v.k + t * 2.2 * v.s + v.p) * env * h * 0.22 * amp
+          + Math.sin(u * Math.PI * 7 + t * 3.1 * v.s) * env * h * 0.03 * amp;
+        x ? g.lineTo(x, y) : g.moveTo(x, y);
+      }
+      g.stroke();
+    }
+    // soft glow orb in the middle
+    const r = Math.min(w, h) * (0.18 + amp * 0.12);
+    const og = g.createRadialGradient(w / 2, mid, 0, w / 2, mid, r);
+    og.addColorStop(0, `rgba(124,243,255,${0.10 + amp * 0.18})`); og.addColorStop(1, 'rgba(124,140,255,0)');
+    g.fillStyle = og; g.shadowBlur = 0; g.fillRect(0, 0, w, h);
+    g.globalCompositeOperation = 'source-over';
+    requestAnimationFrame(frame);
+  }
+  requestAnimationFrame(frame);
+}
+
 /* ---------------- tabs, install, offline ---------------- */
 document.querySelectorAll('nav [role=tab]').forEach((b) => {
   b.onclick = () => {
@@ -852,6 +909,5 @@ if (location.protocol === 'file:') {
   setStatus('Open this app from its website link (or a local server), not by double-clicking the file. Some parts will not work from a file.', 0);
 }
 
-makeWorker();
 bindSettings();
 renderCaps();
