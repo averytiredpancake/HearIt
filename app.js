@@ -38,6 +38,7 @@ const DEF = {
   trTo: 'off', trShowOrig: true, capFont: 'geist', capOutline: false, words: '',
   alerts: false, alertSet: ['doorbell', 'alarm', 'phone', 'baby', 'glass'], alertName: '', alertNotify: false,
   fileSpk: true, readAlong: true, pipW: 0, pipH: 0,
+  capFg: '#ffffff', capBg: '#000000', capBgA: 85, pipBg: 'auto', pipColor: '#000000',
 };
 let S = { ...DEF };
 try {
@@ -50,12 +51,13 @@ try {
 function save() { try { localStorage.setItem('hearit.settings', JSON.stringify(S)); } catch {} }
 
 const LABELS = {
+  capBgA: (v) => v + '%',
   delay: (v) => v == 0 ? 'none' : v + ' s', upd: (v) => v + ' s', size: (v) => v + ' px', lines: (v) => v,
   seg: (v) => v + ' s', clearAfter: (v) => v == 0 ? 'never' : v + ' s',
 };
 const THEMES = {
   wb: ['#ffffff', 'rgba(0,0,0,.85)'], yb: ['#ffe14d', 'rgba(0,0,0,.9)'],
-  bw: ['#111111', 'rgba(255,255,255,.95)'], clear: ['#ffffff', 'rgba(0,0,0,.35)'], movie: ['#ffffff', 'rgba(0,0,0,0)'],
+  bw: ['#111111', 'rgba(255,255,255,.95)'], clear: ['#ffffff', 'rgba(0,0,0,.35)'], movie: ['#ffffff', 'rgba(0,0,0,0)'], custom: ['#ffffff', 'rgba(0,0,0,.85)'],
 };
 
 function bindSettings() {
@@ -69,7 +71,7 @@ function bindSettings() {
       if (el.type === 'range') el.style.setProperty('--p', ((el.value - el.min) / (el.max - el.min)) * 100 + '%');
     };
     show();
-    el.addEventListener(el.tagName === 'TEXTAREA' || el.type === 'range' ? 'input' : 'change', () => {
+    el.addEventListener(el.tagName === 'TEXTAREA' || el.type === 'range' || el.type === 'color' ? 'input' : 'change', () => {
       S[key] = el.type === 'checkbox' ? el.checked : el.type === 'range' ? Number(el.value) : el.value;
       show(); save(); onSettingChanged(key);
     });
@@ -113,14 +115,18 @@ function onSettingChanged(key) {
   
   if (key === 'fixes') fixList = null;
   if (key === 'trTo' || key === 'lang') { showTrHint(); $('#trOrigBox').hidden = S.trTo === 'off'; if (S.trTo !== 'off' && S.trTo !== S.lang) getTranslator(S.lang, S.trTo).catch(() => {}); }
-  if (key === 'capFont' || key === 'capOutline') applyCaptionStyle();
+  if (['capFont', 'capOutline', 'capFg', 'capBg', 'capBgA', 'pipBg', 'pipColor'].includes(key)) applyCaptionStyle();
   if (key === 'alerts') { $('#alertBoxSet').hidden = !S.alerts; if (S.alerts) getClassifier().catch(() => {}); }
   if (key === 'alertNotify' && S.alertNotify && 'Notification' in window) Notification.requestPermission();
   if (key === 'readAlong') $('#transcript').classList.toggle('ra', S.readAlong);
   if (key === 'fileTs') $('#transcript').classList.toggle('nots', !S.fileTs);
 }
 function applyCaptionStyle() {
-  const [fg, bg] = THEMES[S.theme] || THEMES.wb;
+  let [fg, bg] = THEMES[S.theme] || THEMES.wb;
+  if (S.theme === 'custom') { fg = S.capFg; bg = hexA(S.capBg, S.capBgA); }
+  loadFont(document, S.capFont); if (pipWin) loadFont(pipWin.document, S.capFont);
+  const cc = $('#customColors'); if (cc) cc.hidden = S.theme !== 'custom';
+  const pc = $('#pipColorBox'); if (pc) pc.hidden = S.pipBg !== 'custom';
   for (const root of [document.documentElement, pipWin && pipWin.document.documentElement].filter(Boolean)) {
     root.style.setProperty('--cap-size', S.size + 'px');
     root.style.setProperty('--cap-lines', S.lines);
@@ -129,7 +135,10 @@ function applyCaptionStyle() {
     root.style.setProperty('--cap-font', FONTS[S.capFont] || FONTS.geist);
     root.style.setProperty('--cap-shadow', S.capOutline || S.theme === 'movie' ? OUTLINE : 'none');
   }
-  if (pipWin) pipWin.document.body.style.background = S.theme === 'movie' ? '#000' : 'var(--cap-bg)';
+  if (pipWin) {
+    const pb = S.pipBg === 'black' ? '#000' : S.pipBg === 'custom' ? S.pipColor : S.theme === 'movie' ? '#000' : bg.replace(/[\d.]+\)$/, '1)');
+    pipWin.document.documentElement.style.background = pb; pipWin.document.body.style.background = pb;
+  }
   for (const box of [$('#caps'), pipCaps].filter(Boolean)) box.classList.toggle('movie', S.theme === 'movie');
   $('#stage').classList.toggle('top', S.pos === 'top');
   $('#transcript').classList.toggle('nots', !S.fileTs);
@@ -912,9 +921,9 @@ async function popOut() {
   } catch (e) { toast('Could not pop out: ' + e.message); return; }
   const d = pipWin.document;
   const link = d.createElement('link'); link.rel = 'stylesheet';
-  link.href = 'https://fonts.googleapis.com/css2?family=Geist:wght@600&family=Atkinson+Hyperlegible:wght@700&family=Lexend:wght@600&family=Literata:opsz,wght@7..72,600&display=swap';
+  link.href = 'https://fonts.googleapis.com/css2?family=Geist:wght@600&display=swap';
   const st = d.createElement('style');
-  st.textContent = `html,body{margin:0;height:100%;background:var(--cap-bg);overflow:hidden}
+  st.textContent = `html,body{margin:0;height:100%;overflow:hidden}
   .caps{box-sizing:border-box;height:100%;color:var(--cap-fg);font:600 var(--cap-size)/1.32 var(--cap-font);letter-spacing:-.01em;text-shadow:var(--cap-shadow);
   padding:.3em .6em;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
   .interim{opacity:.55}.ph{animation:capIn .6s cubic-bezier(.22,1,.36,1)}
@@ -1633,7 +1642,21 @@ const fileNorm = () => fileLines.map((l) => ({ a: l.start, b: l.end, t: l.text, 
 
 /* ================= POP-OUT controls + caption styles ================= */
 let pipAlert = null;
-const FONTS = { geist: '"Geist",system-ui,sans-serif', atkinson: '"Atkinson Hyperlegible",system-ui,sans-serif', lexend: '"Lexend",system-ui,sans-serif', serif: '"Literata",Georgia,serif' };
+const FONTS = {
+  geist: '"Geist",system-ui,sans-serif', atkinson: '"Atkinson Hyperlegible",system-ui,sans-serif', lexend: '"Lexend",system-ui,sans-serif', serif: '"Literata",Georgia,serif',
+  inter: '"Inter",system-ui,sans-serif', poppins: '"Poppins",system-ui,sans-serif', nunito: '"Nunito",system-ui,sans-serif', montserrat: '"Montserrat",system-ui,sans-serif',
+  fredoka: '"Fredoka",system-ui,sans-serif', comic: '"Comic Neue","Comic Sans MS",cursive', merriweather: '"Merriweather",Georgia,serif', oswald: '"Oswald",Impact,sans-serif',
+  bangers: '"Bangers",Impact,cursive', mono: '"Space Mono",ui-monospace,monospace', arial: 'Arial,Helvetica,sans-serif', verdana: 'Verdana,Geneva,sans-serif',
+};
+const GFONT = { inter: 'Inter:wght@600', poppins: 'Poppins:wght@600', nunito: 'Nunito:wght@700', montserrat: 'Montserrat:wght@600', fredoka: 'Fredoka:wght@600',
+  comic: 'Comic+Neue:wght@700', merriweather: 'Merriweather:wght@700', oswald: 'Oswald:wght@500', bangers: 'Bangers', mono: 'Space+Mono:wght@700',
+  atkinson: 'Atkinson+Hyperlegible:wght@700', lexend: 'Lexend:wght@600', serif: 'Literata:opsz,wght@7..72,600', geist: 'Geist:wght@600' };
+function loadFont(doc, key) {
+  if (!GFONT[key] || doc.getElementById('gf-' + key)) return;
+  const l = doc.createElement('link'); l.id = 'gf-' + key; l.rel = 'stylesheet';
+  l.href = `https://fonts.googleapis.com/css2?family=${GFONT[key]}&display=swap`; doc.head.append(l);
+}
+const hexA = (hex, a) => { const n = parseInt(hex.slice(1), 16); return `rgba(${n >> 16},${(n >> 8) & 255},${n & 255},${a / 100})`; };
 const OUTLINE = '0 0 2px #000,0 0 2px #000,0 0 4px #000,1px 1px 2px #000,-1px -1px 2px #000,0 2px 10px rgba(0,0,0,.85)';
 const PRESETS = {
   classic: { theme: 'wb', size: 34, lines: 3, capFont: 'geist', capOutline: false },

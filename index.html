@@ -29,7 +29,7 @@
   --r:22px;--ease:cubic-bezier(.22,1,.36,1);
 }
 *{box-sizing:border-box;min-width:0}
-[hidden]{display:none!important}
+html [hidden],html .check[hidden]{display:none!important}
 html,body{margin:0;min-height:100%;background:var(--bg);color:var(--ink);font:400 16px/1.55 "Geist",system-ui,-apple-system,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
 button,select,input,textarea{font:inherit;color:inherit}
 h1,h2,h3{margin:0;font-weight:600;letter-spacing:-.02em;line-height:1.1}
@@ -213,6 +213,8 @@ h3{font-size:17px}
       .presets button,.chips button{background:rgba(0,0,0,.25);border:1px solid var(--edge);border-radius:12px;padding:8px 6px;min-height:40px;cursor:pointer;color:var(--ink);font-size:13px;font-weight:500;transition:all .25s var(--ease)}
       .presets button:hover,.chips button:hover{border-color:var(--edge2)}
       .chips{display:flex;flex-wrap:wrap;gap:6px}
+      .color{display:flex!important;align-items:center;gap:10px;color:var(--ink)!important;font-size:15px!important}
+      .color input{width:44px;height:36px;padding:2px;border-radius:10px;border:1px solid var(--edge);background:rgba(0,0,0,.25);cursor:pointer}
       .chips button{padding:7px 12px;color:var(--mute)}
       .chips button[aria-pressed=true]{color:var(--ink);background:rgba(124,243,255,.12);border-color:rgba(124,243,255,.45)}
       </style>
@@ -281,8 +283,25 @@ h3{font-size:17px}
           <select id="capFont">
             <option value="geist">Modern (Geist)</option><option value="atkinson">Extra clear (Atkinson Hyperlegible)</option>
             <option value="lexend">Easy reading (Lexend, good for dyslexia)</option><option value="serif">Book (Literata)</option>
+            <option value="inter">Inter</option><option value="poppins">Poppins</option><option value="montserrat">Montserrat</option>
+            <option value="nunito">Nunito (rounded)</option><option value="fredoka">Fredoka (bubbly)</option><option value="comic">Comic Neue (casual)</option>
+            <option value="merriweather">Merriweather (serif)</option><option value="oswald">Oswald (tall)</option><option value="bangers">Bangers (comic book)</option>
+            <option value="mono">Space Mono (typewriter)</option><option value="arial">Arial</option><option value="verdana">Verdana</option>
           </select></label>
+        <label>Colors
+          <select id="theme">
+            <option value="wb">White on dark glass</option><option value="yb">Yellow on dark glass</option>
+            <option value="bw">Dark on white</option><option value="clear">White, see-through</option><option value="movie">Movie: outline, no box</option>
+            <option value="custom">Custom colors…</option>
+          </select></label>
+        <div id="customColors" class="set" style="gap:12px">
+          <div class="row"><label class="color">Text <input type="color" id="capFg"></label><label class="color">Box <input type="color" id="capBg"></label></div>
+          <label><span>Box opacity <b id="capBgAV"></b></span><input type="range" id="capBgA" min="0" max="100" step="5"></label>
+        </div>
         <label class="check">Text outline (readable over any video) <input type="checkbox" id="capOutline"></label>
+        <label>Pop-out background
+          <select id="pipBg"><option value="auto">Match captions</option><option value="black">Black</option><option value="custom">Custom color…</option></select></label>
+        <div id="pipColorBox" class="row"><label class="color">Pop-out color <input type="color" id="pipColor"></label></div>
         <hr class="soft">
         <label class="check">Sound alerts <input type="checkbox" id="alerts"></label>
         <div id="alertBoxSet" class="set" style="gap:12px">
@@ -305,11 +324,7 @@ h3{font-size:17px}
                 <option value="ko">Korean</option><option value="zh">Chinese</option><option value="hi">Hindi</option>
                 <option value="ar">Arabic</option><option value="ru">Russian</option><option value="tl">Tagalog</option>
               </select></label>
-            <label>Caption style
-              <select id="theme">
-                <option value="wb">White on dark glass</option><option value="yb">Yellow on dark glass</option>
-                <option value="bw">Dark on white</option><option value="clear">White, see-through</option><option value="movie">Movie: white with outline, no box</option>
-              </select></label>
+
             <label>Position
               <select id="pos"><option value="bottom">Bottom</option><option value="top">Top</option></select></label>
             <label><span>Clear captions after silence <b id="clearV"></b></span>
