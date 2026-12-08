@@ -67,6 +67,11 @@ self.onmessage = async (ev) => {
       postMessage({ type: 'loaded', id: m.id });
     } else if (m.type === 'transcribe') {
       await load(m.model, m.gpu);
+      if (/moonshine/i.test(m.model)) { // Moonshine: fast, English, text only
+        const out = await asr(m.audio);
+        postMessage({ type: 'result', id: m.id, text: out.text || '', chunks: [] });
+        return;
+      }
       const english = m.model.endsWith('.en');
       const o = { return_timestamps: !!m.timestamps };
       if (!english) {

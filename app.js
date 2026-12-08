@@ -34,7 +34,7 @@ const DEF = {
   delay: 0, upd: 1, size: 34, lines: 3, lang: 'en', theme: 'wb', pos: 'bottom',
   seg: 12, clearAfter: 8, sounds: false, mask: false, gpu: true, fixes: '',
   fileEngine: 'whisper', fileModel: 'auto', fileLang: 'auto', fileTs: true,
-  dictEngine: 'auto', cmds: true, capMode: 'words', v: 5,
+  dictEngine: 'auto', cmds: true, capMode: 'words', speed: 'fast', v: 5,
   trTo: 'off', trShowOrig: true, capFont: 'geist', capOutline: false, words: '',
   alerts: false, alertSet: ['doorbell', 'alarm', 'phone', 'baby', 'glass'], alertName: '', alertNotify: false,
   fileSpk: true, readAlong: true, pipW: 0, pipH: 0,
@@ -82,6 +82,10 @@ function bindSettings() {
       document.querySelectorAll('#srcSeg button').forEach((x) => x.setAttribute('aria-pressed', String(x === b)));
     };
   });
+  const spSegs = document.querySelectorAll('.speedSeg button');
+  const markSp = () => spSegs.forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.v === S.speed)));
+  spSegs.forEach((b) => { b.onclick = () => { S.speed = b.dataset.v; save(); markSp(); if (live || dict) toast('New speed starts next time you press Start.'); }; });
+  markSp();
   const capSegs = document.querySelectorAll('.capSeg button');
   const markCap = () => capSegs.forEach((x) => x.setAttribute('aria-pressed', String(x.dataset.v === S.capMode)));
   capSegs.forEach((b) => { b.onclick = () => { S.capMode = b.dataset.v; save(); markCap(); }; });
@@ -126,6 +130,7 @@ function applyCaptionStyle() {
     root.style.setProperty('--cap-shadow', S.capOutline || S.theme === 'movie' ? OUTLINE : 'none');
   }
   if (pipWin) pipWin.document.body.style.background = S.theme === 'movie' ? '#000' : 'var(--cap-bg)';
+  for (const box of [$('#caps'), pipCaps].filter(Boolean)) box.classList.toggle('movie', S.theme === 'movie');
   $('#stage').classList.toggle('top', S.pos === 'top');
   $('#transcript').classList.toggle('nots', !S.fileTs);
 }
@@ -263,6 +268,7 @@ function resetWorker() {
   for (const p of pending.values()) p.rej(new Error('stopped'));
   pending.clear(); dl.clear(); worker = null;
 }
+const aiName = (m) => /moonshine/i.test(m) ? 'Moonshine AI (fast)' : 'Whisper AI';
 let gpuCache;
 async function gpuInfo() {
   if (gpuCache !== undefined) return gpuCache;
@@ -270,11 +276,12 @@ async function gpuInfo() {
   catch { gpuCache = null; }
   return gpuCache;
 }
-async function resolveModel(m, lang) {
-  if (whisperTask() === 'translate') return (S.gpu && await gpuInfo()) ? 'onnx-community/whisper-small' : 'onnx-community/whisper-base';
+async function resolveModel(m, lang, kind = 'live') {
+  if (kind === 'live' && whisperTask() === 'translate') return (S.gpu && await gpuInfo()) ? 'onnx-community/whisper-small' : 'onnx-community/whisper-base';
   if (m !== 'auto') return m;
   const g = S.gpu ? await gpuInfo() : null;
   const en = !lang || lang === 'en' || lang === 'auto' && S.lang === 'en';
+  if (kind === 'live' && en && S.speed !== 'accurate') return g ? 'onnx-community/moonshine-base-ONNX' : 'onnx-community/moonshine-tiny-ONNX';
   if (g) return en ? 'onnx-community/whisper-small.en' : 'onnx-community/whisper-small';
   return en ? 'onnx-community/whisper-base.en' : 'onnx-community/whisper-base';
 }
@@ -572,6 +579,7 @@ class Releaser {
     else {
       let s = 0;
       while (s < hyp.length && s < this.prev.length && normW(hyp[s]) === normW(this.prev[s])) s++;
+      if (S.speed === 'fast') s = Math.max(s, hyp.length - 2); // fastest: only the newest 2 words wait for a second listen
       this.prev = hyp;
       n = releasable(hyp, s);
     }
@@ -588,7 +596,8 @@ class WhisperStream {
     this.seg = new Buf(); this.lastSpeech = -1; this.floor = 0.01;
     this.busy = false; this.stopped = false; this.lastRun = 0;
     this.rel = new Releaser((t) => h.onFinal(t));
-    this.timer = setInterval(() => this.tick(), 100);
+    this.msh = /moonshine/i.test(model);
+    this.timer = setInterval(() => this.tick(), 50);
   }
   push(x, rms) {
     if (this.stopped) return;
@@ -601,15 +610,15 @@ class WhisperStream {
     if (this.busy || this.stopped) return;
     const seg = this.seg, len = seg.len;
     if (this.lastSpeech < 0) { if (len > SR16) seg.drop(len - SR16 * 0.3); return; }
-    if (len < SR16 * 0.6) return;
+    if (len < SR16 * (S.speed === 'fast' ? 0.35 : 0.6)) return;
     const endUtt = (len - this.lastSpeech) / SR16 >= 0.8;
-    const gap = S.capMode === 'words' ? 300 : 550;
+    const gap = S.speed === 'fast' ? 150 : S.speed === 'balanced' ? 250 : S.capMode === 'words' ? 300 : 550;
     if (!endUtt && performance.now() - this.lastRun < gap) return;
     this.lastRun = performance.now();
     const cut = endUtt ? Math.min(len, this.lastSpeech + SR16 * 0.3) : len;
     this.busy = true;
     try {
-      const r = await transcribe(seg.get(cut), this.model, { language: this.lang, timestamps: true, task: whisperTask() });
+      const r = await transcribe(seg.get(cut), this.model, this.msh ? {} : { language: this.lang, timestamps: true, task: whisperTask() });
       if (this.stopped) return;
       if (endUtt) { // speaker paused: finish this bit and start fresh
         this.rel.update(this.wordsOf(r), true);
@@ -617,6 +626,18 @@ class WhisperStream {
         return;
       }
       this.rel.update(this.wordsOf(r), false);
+      if (this.msh) { // Moonshine has no timestamps: keep each piece short by finishing it at a quiet spot
+        const maxLen = S.speed === 'fast' ? 5 : 7;
+        if (cut / SR16 > maxLen) {
+          const c = quietIdx(seg.data, (maxLen - 2) * SR16, cut - SR16 * 0.4);
+          const r2 = await transcribe(seg.get(c), this.model, {});
+          if (this.stopped) return;
+          const w2 = this.wordsOf(r2);
+          if (w2.length >= this.rel.shown) this.rel.update(w2, true); else this.rel.consume(w2.length);
+          seg.drop(c); this.lastSpeech = Math.max(-1, this.lastSpeech - c);
+        }
+        return;
+      }
       // Drop audio for phrases that are finished and already on screen, so it keeps up during music.
       const dur = cut / SR16; let k = 0, dropTo = 0;
       for (const c of r.chunks || []) {
@@ -642,7 +663,7 @@ class WhisperStream {
     this.stopped = true; clearInterval(this.timer);
     while (this.busy) await sleep(40);
     if (this.lastSpeech > SR16 * 0.3) {
-      try { const r = await transcribe(this.seg.get(Math.min(this.seg.len, this.lastSpeech + SR16 * 0.3)), this.model, { language: this.lang }); this.rel.update(this.wordsOf(r), true); } catch {}
+      try { const r = await transcribe(this.seg.get(Math.min(this.seg.len, this.lastSpeech + SR16 * 0.3)), this.model, this.msh ? {} : { language: this.lang }); this.rel.update(this.wordsOf(r), true); } catch {}
     } else this.rel.update(this.rel.prev, true);
   }
   stop() { this.stopped = true; clearInterval(this.timer); }
@@ -824,7 +845,7 @@ async function startLive() {
         onError: (e) => setStatus('Caption error: ' + e.message, 0),
       });
       setTimeout(() => { try { old.stop(); } catch {} me.rel.update(me.rel.prev, true); }, 1200); // small overlap, no gap
-      $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · Whisper AI';
+      $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · ' + aiName(model);
     }).catch(() => {});
     return;
   }
@@ -848,7 +869,7 @@ async function startLive() {
     onFinal: (t) => { if (live === me && t) emit('final', t); },
     onError: (e) => setStatus('Caption error: ' + e.message, 0),
   });
-  $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · AI on this computer';
+  $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · ' + aiName(model);
 }
 
 function connectLiveDeepgram(me) {
@@ -980,7 +1001,7 @@ $('#fileGo').onclick = async () => {
     const audio = await decodeFile(fileObj);
     if (S.fileEngine === 'deepgram') { await fileViaDeepgram(audio, run); await finishFile(run, audio); return; }
     const parts = splitAudio(audio);
-    const fmodel = await resolveModel(S.fileModel, S.fileLang);
+    const fmodel = await resolveModel(S.fileModel, S.fileLang, 'file');
     await ensureAI(fmodel, false);
     const t0 = performance.now();
     const fileLang = S.fileLang === 'auto' ? S.lang : S.fileLang;
@@ -1192,7 +1213,7 @@ async function startDict() {
         const old = me.rec; me.rec = null;
         me.ws = new WhisperStream(model, S.lang, { onFinal: (t) => insertText(t), onError: (e) => setStatus('Speech error: ' + e.message, 0) });
         setTimeout(() => { try { old.stop(); } catch {} me.rel.update(me.rel.prev, true); }, 1200);
-        $('#dictState').innerHTML = '<span class="live-dot"></span>Talk now · Whisper AI';
+        $('#dictState').innerHTML = '<span class="live-dot"></span>Talk now · ' + aiName(model);
       }).catch(() => {});
     }
     me.rec = startChromeRec(stream.getAudioTracks()[0], S.lang, {
