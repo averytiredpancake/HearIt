@@ -29,20 +29,19 @@ const LANG_TAG = { en: 'en-US', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', pt: 'pt-B
 
 /* ---------------- settings ---------------- */
 const DEF = {
-  src: 'system', engine: 'deepgram', dgKey: '', showInterim: false, skipUnclear: true,
+  src: 'system', engine: 'browser', localSR: true, fileSpeed: 1, filePlay: true, dgKey: '', showInterim: false, skipUnclear: true,
   liveModel: 'onnx-community/whisper-base.en',
   delay: 0, upd: 1, size: 34, lines: 3, lang: 'en', theme: 'wb', pos: 'bottom',
   seg: 12, clearAfter: 8, sounds: false, mask: false, gpu: true, fixes: '',
-  fileEngine: 'deepgram', fileModel: 'onnx-community/whisper-small.en', fileLang: 'auto', fileTs: true,
-  dictEngine: 'deepgram', cmds: true, v: 2,
+  fileEngine: 'browser', fileModel: 'onnx-community/whisper-small.en', fileLang: 'auto', fileTs: true,
+  dictEngine: 'browser', cmds: true, v: 3,
 };
 let S = { ...DEF };
 try {
   const saved = JSON.parse(localStorage.getItem('hearit.settings') || '{}');
-  if (!saved.v) { // first version settings: move to the new, better defaults
-    for (const k of ['engine', 'seg', 'sounds', 'dictEngine']) delete saved[k];
-  }
-  Object.assign(S, saved, { v: 2 });
+  if (!saved.v) for (const k of ['seg', 'sounds']) delete saved[k];
+  if ((saved.v || 0) < 3) for (const k of ['engine', 'dictEngine', 'fileEngine', 'showInterim']) delete saved[k]; // switch to Chrome speech
+  Object.assign(S, saved, { v: 3 });
 } catch {}
 function save() { try { localStorage.setItem('hearit.settings', JSON.stringify(S)); } catch {} }
 
@@ -92,6 +91,8 @@ function showEngineBits() {
   $('#updBox').style.display = S.engine === 'whisper' ? '' : 'none';
   $('#segBox').style.display = S.engine === 'whisper' ? '' : 'none';
   $('#fileModelBox').style.display = S.fileEngine === 'whisper' ? '' : 'none';
+  $('#localBox').style.display = [S.engine, S.fileEngine, S.dictEngine].includes('browser') ? '' : 'none';
+  $('#fileChromeBox').style.display = S.fileEngine === 'browser' ? '' : 'none';
   $('#fileKeyHint').hidden = !(S.fileEngine === 'deepgram' && !S.dgKey.trim());
 }
 function onSettingChanged(key) {
@@ -277,32 +278,73 @@ function quietIdx(a, from, to) { // quietest 0.1 s spot between from and to
 
 /* ---------------- recognition (Chrome built-in) ---------------- */
 const SpeechRec = window.SpeechRecognition || window.webkitSpeechRecognition;
-function startBrowserRec(lang, { onFinal, onInterim, onError }) {
-  const r = new SpeechRec();
-  r.continuous = true; r.interimResults = true; r.lang = LANG_TAG[lang] || 'en-US';
-  let keep = true;
-  r.onresult = (e) => {
-    let fin = '', int = '';
-    for (let i = e.resultIndex; i < e.results.length; i++) {
-      const res = e.results[i];
-      if (res.isFinal) fin += res[0].transcript; else int += res[0].transcript;
+// Chrome speech: the same engine family as Chrome/Chromebook Live Caption. No account needed.
+// track = any audio MediaStreamTrack (computer sound, mic, or a file being played). null = default mic.
+function startChromeRec(track, lang, h) {
+  const tag = LANG_TAG[lang] || 'en-US';
+  let stopped = false, cur = null, local = false, netFails = 0;
+  const make = () => {
+    const r = new SpeechRec();
+    r.continuous = true; r.interimResults = true; r.lang = tag; r.maxAlternatives = 1;
+    if (local && 'processLocally' in r) r.processLocally = true;
+    r.onresult = (e) => {
+      netFails = 0;
+      let int = '';
+      for (let i = e.resultIndex; i < e.results.length; i++) {
+        const res = e.results[i], t = res[0].transcript.trim();
+        if (res.isFinal) { if (t) h.onFinal(t, res[0].confidence || 0); }
+        else int += (int ? ' ' : '') + t;
+      }
+      h.onInterim && h.onInterim(int);
+    };
+    r.onerror = (e) => {
+      if (e.error === 'no-speech' || e.error === 'aborted') return;
+      if (e.error === 'network' && netFails++ < 3) return; // retry quietly
+      if (local && (e.error === 'language-not-supported' || e.error === 'service-not-allowed')) { local = false; return; }
+      stopped = true; h.onError(e.error);
+    };
+    r.onend = () => { if (!stopped) setTimeout(() => !stopped && begin(), 30); }; // sessions time out; keep going seamlessly
+    return r;
+  };
+  const begin = () => {
+    cur = make();
+    try { track ? cur.start(track) : cur.start(); }
+    catch (err) {
+      if (track && !cur.__retried) { stopped = true; h.onError('track-unsupported'); }
+      else { stopped = true; h.onError('start-failed'); }
     }
-    if (fin.trim()) onFinal(fin.trim());
-    onInterim(int.trim());
   };
-  r.onerror = (e) => {
-    if (e.error === 'no-speech' || e.error === 'aborted') return;
-    keep = false; onError(e.error);
-  };
-  r.onend = () => { if (keep) setTimeout(() => { try { r.start(); } catch {} }, 150); };
-  r.start();
-  return { stop() { keep = false; try { r.stop(); } catch {} } };
+  (async () => {
+    if (S.localSR && SpeechRec.available) {
+      try {
+        const st = await SpeechRec.available({ langs: [tag], processLocally: true });
+        if (st === 'available') local = true;
+        else if (st !== 'unavailable' && SpeechRec.install) {
+          h.onStatus && h.onStatus('downloading');
+          SpeechRec.install({ langs: [tag], processLocally: true }).then((ok) => {
+            if (ok && !stopped) { local = true; h.onStatus && h.onStatus('local'); try { cur && cur.stop(); } catch {} }
+          }).catch(() => {});
+        }
+      } catch {}
+    }
+    if (stopped) return;
+    h.onStatus && h.onStatus(local ? 'local' : 'cloud');
+    begin();
+  })();
+  return { stop() { stopped = true; try { cur && cur.stop(); } catch {} }, get local() { return local; } };
 }
+const unclearChrome = (conf) => S.skipUnclear && conf > 0 && conf < 0.3;
 function recErrorText(code) {
-  if (code === 'not-allowed' || code === 'service-not-allowed') return 'Microphone permission was blocked. Click the lock icon in the address bar and allow the microphone.';
-  if (code === 'network') return 'Chrome built-in captions need the internet. Switch the engine to Whisper to work offline.';
+  if (code === 'track-unsupported') return 'Your Chrome is too old to caption computer sound. Update Chrome (Settings → About Chrome), or switch the engine to Whisper.';
+  if (code === 'not-allowed' || code === 'service-not-allowed') return 'Speech permission was blocked. Click the icon left of the web address, allow the microphone, and refresh.';
+  if (code === 'network') return 'Chrome speech lost the internet. Turn on "Run on this computer" in Settings, or switch the engine to Whisper.';
+  if (code === 'language-not-supported') return 'Chrome speech does not support that language here. Pick English or switch to Whisper.';
   if (code === 'audio-capture') return 'No microphone was found.';
   return 'Speech recognition stopped: ' + code;
+}
+
+function chromeLabel(s) {
+  return s === 'local' ? 'Listening · on this computer' : s === 'downloading' ? 'Listening · downloading on-device speech (~60 MB)…' : 'Listening · Chrome speech';
 }
 
 /* ---------------- Deepgram Nova-3 (cloud, streaming) ---------------- */
@@ -451,8 +493,8 @@ async function startLive() {
   if (fileRun) { toast('Wait for the file to finish, or press Stop on the file tab.'); return; }
   let engine = S.engine;
   if (engine === 'deepgram' && needKey()) return;
-  if (engine === 'browser' && (S.src !== 'mic' || !SpeechRec)) {
-    toast(SpeechRec ? 'Chrome built-in can only hear the microphone. Using Whisper for computer sound.' : 'No built-in captions in this browser. Using Whisper.', 5000);
+  if (engine === 'browser' && !SpeechRec) {
+    toast('This browser has no Chrome speech. Using Whisper. For the best captions, use Chrome or Edge.', 5000);
     engine = 'whisper';
   }
   const btn = $('#liveStart'); btn.disabled = true;
@@ -485,11 +527,12 @@ async function startLive() {
 
   if (engine === 'deepgram') { connectLiveDeepgram(live); return; }
   if (engine === 'browser') {
-    $('#liveState').innerHTML = '<span class="live-dot"></span>Listening (Chrome built-in)';
-    live.rec = startBrowserRec(S.lang, {
-      onFinal: (t) => { t = clean(t); if (t) emit('final', t); else emit('interim', ''); },
-      onInterim: (t) => { if (S.showInterim) emit('interim', clean(t)); },
-      onError: (c) => { setStatus(recErrorText(c), 0); stopLive(); },
+    const me = live;
+    me.rec = startChromeRec(stream.getAudioTracks()[0], S.lang, {
+      onStatus: (s) => { if (live === me) $('#liveState').innerHTML = '<span class="live-dot"></span>' + chromeLabel(s); },
+      onFinal: (t, conf) => { if (live !== me) return; t = unclearChrome(conf) ? '' : clean(t); if (t) emit('final', t); else emit('interim', ''); },
+      onInterim: (t) => { if (live === me && S.showInterim) emit('interim', clean(t)); },
+      onError: (c) => { if (live === me) { setStatus(recErrorText(c), 0); stopLive(); } },
     });
     return;
   }
@@ -657,6 +700,7 @@ $('#fileGo').onclick = async () => {
   $('#fileGo').disabled = true; $('#fileStop').hidden = false;
   try {
     setStatus('Reading the audio file…', 0.02);
+    if (S.fileEngine === 'browser' && SpeechRec) { await fileViaChrome(fileObj, run); return; }
     const audio = await decodeFile(fileObj);
     if (S.fileEngine === 'deepgram') { await fileViaDeepgram(audio, run); return; }
     const parts = splitAudio(audio);
@@ -692,6 +736,46 @@ $('#fileGo').onclick = async () => {
     fileRun = null; $('#fileGo').disabled = false; $('#fileStop').hidden = true;
   }
 };
+async function fileViaChrome(f, run) {
+  const ctx = new AudioContext();
+  let ab;
+  try { ab = await ctx.decodeAudioData(await f.arrayBuffer()); } catch (e) { ctx.close(); throw e; }
+  const src = ctx.createBufferSource(); src.buffer = ab;
+  const rate = Number(S.fileSpeed) || 1; src.playbackRate.value = rate;
+  const dest = ctx.createMediaStreamDestination(); src.connect(dest);
+  const an = ctx.createAnalyser(); an.fftSize = 512; src.connect(an);
+  if (S.filePlay) src.connect(ctx.destination);
+  let failed = null, lastEnd = 0, t0 = 0;
+  const pos = () => Math.max(0, (ctx.currentTime - t0) * rate);
+  const rec = startChromeRec(dest.stream.getAudioTracks()[0], S.fileLang === 'auto' ? S.lang : S.fileLang, {
+    onFinal: (t, conf) => {
+      if (unclearChrome(conf)) return; t = clean(t); if (!t) return;
+      const now = Math.min(ab.duration, pos());
+      const start = Math.max(lastEnd, now - Math.max(1, t.split(' ').length * 0.32));
+      addFileLine(start, Math.max(start + 0.5, now), t); lastEnd = now;
+    },
+    onError: (c) => { failed = recErrorText(c); },
+  });
+  await sleep(400); // let recognition get ready before the audio starts
+  if (ctx.state === 'suspended') await ctx.resume();
+  t0 = ctx.currentTime; src.start();
+  run.stopAudio = () => { try { src.stop(); } catch {} };
+  const buf = new Float32Array(512);
+  await new Promise((res) => {
+    src.onended = () => { clearInterval(iv); res(); };
+    var iv = setInterval(() => {
+      if (run.stop || failed || pos() > ab.duration + 0.3) { clearInterval(iv); try { src.stop(); } catch {} res(); return; }
+      an.getFloatTimeDomainData(buf); level = rmsOf(buf, 0, buf.length);
+      setStatus(`Listening… ${clock(Math.min(pos(), ab.duration))} of ${clock(ab.duration)}${rate !== 1 ? ` at ${rate}× speed` : ''}`, pos() / ab.duration);
+    }, 250);
+  });
+  if (!run.stop && !failed) { setStatus('Finishing the last words…', 0.99); await sleep(1800); }
+  rec.stop(); ctx.close();
+  if (failed) { setStatus(failed, 0); return; }
+  if (run.stop) return;
+  setStatus(`Done · ${fileLines.length} lines`, 1); hideStatus(2500);
+  if (!fileLines.length) $('#transcript').innerHTML = '<span class="hint">No clear speech was heard in this file.</span>';
+}
 async function fileViaDeepgram(audio, run) {
   let failed = null;
   const dg = openDeepgram({
@@ -716,7 +800,7 @@ async function fileViaDeepgram(audio, run) {
 $('#fileStop').onclick = () => {
   if (!fileRun) return;
   fileRun.stop = true;
-  if (fileRun.dg) fileRun.dg.close(); else resetWorker();
+  if (fileRun.dg) fileRun.dg.close(); else if (fileRun.stopAudio) fileRun.stopAudio(); else resetWorker();
   setStatus('Stopped. What was done so far is kept below.', 0); hideStatus(3000);
 };
 const fileText = () => fileLines.map((l) => (S.fileTs ? `[${clock(l.start)}] ` : '') + l.text).join('\n');
@@ -794,12 +878,17 @@ async function startDict() {
     return;
   }
   if (S.dictEngine === 'browser' && SpeechRec) {
-    dict = { rec: startBrowserRec(S.lang, {
-      onFinal: (t) => insertText(t),
-      onInterim: (t) => { $('#dictInterim').textContent = t; },
-      onError: (c) => { setStatus(recErrorText(c), 0); stopDict(); },
-    }) };
-    $('#dictState').innerHTML = '<span class="live-dot"></span>Listening… talk now';
+    let stream = null;
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch { setStatus('Microphone permission was blocked. Click the icon left of the web address and allow the microphone.', 0); return; }
+    const me = (dict = { stream });
+    me.cap = await capture(stream, (x, rms) => { level = rms; });
+    me.rec = startChromeRec(stream.getAudioTracks()[0], S.lang, {
+      onStatus: (s) => { if (dict === me) $('#dictState').innerHTML = '<span class="live-dot"></span>' + chromeLabel(s).replace('Listening', 'Talk now'); },
+      onFinal: (t, conf) => { $('#dictInterim').textContent = ''; if (!unclearChrome(conf)) insertText(t); },
+      onInterim: (t) => { if (dict === me) $('#dictInterim').textContent = t; },
+      onError: (c) => { if (dict === me) { setStatus(recErrorText(c), 0); stopDict(); } },
+    });
   } else {
     if (S.dictEngine === 'browser') toast('No built-in speech here. Using Whisper.');
     if (live && live.engine === 'whisper') { toast('Stop live captions first.'); return; }
@@ -819,7 +908,7 @@ async function stopDict() {
   const btn = $('#dictGo'); btn.textContent = 'Start talking'; btn.className = 'btn primary';
   $('#dictInterim').textContent = ''; $('#dictState').textContent = '';
   if (!d) return;
-  if (d.rec) { d.rec.stop(); return; }
+  if (d.rec) { setTimeout(() => { d.rec.stop(); d.cap && d.cap.close(); d.stream && d.stream.getTracks().forEach((t) => t.stop()); }, 700); return; }
   d.cap && d.cap.close(); d.stream.getTracks().forEach((t) => t.stop());
   if (d.dg) { d.dg.finish().catch(() => {}); return; }
   const audio = d.buf.get();

@@ -203,11 +203,12 @@ h3{font-size:17px}
         </label>
         <label>Engine
           <select id="engine">
-            <option value="deepgram">Deepgram Nova-3 · fastest, most accurate</option>
-            <option value="whisper">Whisper · offline on this computer</option>
-            <option value="browser">Chrome built-in · mic only</option>
+            <option value="browser">Chrome speech · like Live Caption, no sign-up</option>
+            <option value="whisper">Whisper · offline AI, slower</option>
+            <option value="deepgram">Deepgram · needs an account</option>
           </select>
         </label>
+        <label class="check" id="localBox">Run on this computer when possible <input type="checkbox" id="localSR"></label>
         <div id="dgBox" class="set keybox" style="gap:10px">
           <label>Deepgram key
             <input type="password" id="dgKey" autocomplete="off" spellcheck="false" placeholder="Paste your key here"></label>
@@ -307,10 +308,16 @@ h3{font-size:17px}
         <h3>File settings</h3>
         <label>Engine
           <select id="fileEngine">
-            <option value="deepgram">Deepgram Nova-3 · ~20× faster than real time</option>
-            <option value="whisper">Whisper · offline on this computer</option>
+            <option value="browser">Chrome speech · no sign-up, plays through the file</option>
+            <option value="whisper">Whisper · offline AI, slower</option>
+            <option value="deepgram">Deepgram · needs an account, very fast</option>
           </select></label>
-        <p class="hint" id="fileKeyHint" hidden>Add your Deepgram key in Live captions → Settings first.</p>
+        <div id="fileChromeBox" class="set" style="gap:14px">
+          <label>Speed
+            <select id="fileSpeed"><option value="1">Normal (most accurate)</option><option value="1.25">1.25×</option><option value="1.5">1.5×</option></select></label>
+          <label class="check">Play the sound while it listens <input type="checkbox" id="filePlay"></label>
+        </div>
+        <p class="hint" id="fileKeyHint" hidden>Add your Deepgram key in Live captions → Settings (pick Deepgram there to see the box).</p>
         <label id="fileModelBox">Whisper model
           <select id="fileModel">
             <option value="onnx-community/whisper-base.en">Base · quick · ~80 MB</option>
@@ -357,9 +364,9 @@ h3{font-size:17px}
         <h3>Speech to text</h3>
         <label>Engine
           <select id="dictEngine">
-            <option value="deepgram">Deepgram Nova-3 · best</option>
-            <option value="browser">Chrome built-in · instant</option>
+            <option value="browser">Chrome speech · instant, no sign-up</option>
             <option value="whisper">Whisper · offline, talk then stop</option>
+            <option value="deepgram">Deepgram · needs an account</option>
           </select></label>
         <label class="check">Voice commands <input type="checkbox" id="cmds"></label>
         <p class="hint">Say <kbd>period</kbd> <kbd>comma</kbd> <kbd>question mark</kbd> <kbd>exclamation point</kbd> <kbd>new line</kbd> <kbd>new paragraph</kbd> <kbd>delete that</kbd></p>
