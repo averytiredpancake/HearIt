@@ -38,7 +38,7 @@ async function load(model, wantGpu) {
       device = 'webgpu';
       opts = {
         device: 'webgpu',
-        dtype: { encoder_model: big ? 'fp16' : 'fp32', decoder_model_merged: 'q4' },
+        dtype: { encoder_model: gpu.f16 ? 'fp16' : 'fp32', decoder_model_merged: 'q4' },
         progress_callback: progress,
       };
     }

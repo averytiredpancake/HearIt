@@ -29,19 +29,19 @@ const LANG_TAG = { en: 'en-US', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', pt: 'pt-B
 
 /* ---------------- settings ---------------- */
 const DEF = {
-  src: 'system', engine: 'browser', localSR: true, fileSpeed: 1, filePlay: true, dgKey: '', showInterim: false, skipUnclear: true,
-  liveModel: 'onnx-community/whisper-base.en',
+  src: 'system', engine: 'whisper', localSR: true, fileSpeed: 1, filePlay: true, dgKey: '', showInterim: false, skipUnclear: true,
+  liveModel: 'auto',
   delay: 0, upd: 1, size: 34, lines: 3, lang: 'en', theme: 'wb', pos: 'bottom',
   seg: 12, clearAfter: 8, sounds: false, mask: false, gpu: true, fixes: '',
-  fileEngine: 'browser', fileModel: 'onnx-community/whisper-small.en', fileLang: 'auto', fileTs: true,
-  dictEngine: 'browser', cmds: true, v: 3,
+  fileEngine: 'whisper', fileModel: 'auto', fileLang: 'auto', fileTs: true,
+  dictEngine: 'whisper', cmds: true, v: 4,
 };
 let S = { ...DEF };
 try {
   const saved = JSON.parse(localStorage.getItem('hearit.settings') || '{}');
   if (!saved.v) for (const k of ['seg', 'sounds']) delete saved[k];
-  if ((saved.v || 0) < 3) for (const k of ['engine', 'dictEngine', 'fileEngine', 'showInterim']) delete saved[k]; // switch to Chrome speech
-  Object.assign(S, saved, { v: 3 });
+  if ((saved.v || 0) < 4) for (const k of ['engine', 'dictEngine', 'fileEngine', 'showInterim', 'liveModel', 'fileModel', 'seg', 'gpu']) delete saved[k];
+  Object.assign(S, saved, { v: 4 });
 } catch {}
 function save() { try { localStorage.setItem('hearit.settings', JSON.stringify(S)); } catch {} }
 
@@ -98,7 +98,7 @@ function showEngineBits() {
 function onSettingChanged(key) {
   if (['engine', 'fileEngine', 'dictEngine', 'dgKey'].includes(key)) showEngineBits();
   if (['size', 'lines', 'theme', 'pos'].includes(key)) applyCaptionStyle();
-  if (key === 'upd' && live && live.timer) { clearInterval(live.timer); live.timer = setInterval(tick, S.upd * 1000); }
+  
   if (key === 'fixes') fixList = null;
   if (key === 'fileTs') $('#transcript').classList.toggle('nots', !S.fileTs);
 }
@@ -174,8 +174,8 @@ function makeWorker() {
       }
     } else if (m.type === 'ready') {
       dl.clear(); device = m.device;
-      setStatus(`Speech model ready · using your ${m.device === 'webgpu' ? 'graphics card' : 'processor'}`, 1);
-      hideStatus(1800);
+      if (m.device === 'webgpu') { setStatus('AI ready · running on your graphics card ✓', 1); hideStatus(1800); }
+      else setStatus('AI ready, but running on your processor (slower). For speed, update Chrome and your graphics driver, and keep "Use graphics card" on.', 1);
     } else if (m.id && pending.has(m.id)) {
       const p = pending.get(m.id); pending.delete(m.id);
       if (m.type === 'error') p.rej(new Error(m.message)); else p.res(m);
@@ -194,6 +194,20 @@ function resetWorker() {
   if (worker) worker.terminate();
   for (const p of pending.values()) p.rej(new Error('stopped'));
   pending.clear(); dl.clear(); worker = null;
+}
+let gpuCache;
+async function gpuInfo() {
+  if (gpuCache !== undefined) return gpuCache;
+  try { const a = navigator.gpu && await navigator.gpu.requestAdapter(); gpuCache = a ? { f16: a.features.has('shader-f16') } : null; }
+  catch { gpuCache = null; }
+  return gpuCache;
+}
+async function resolveModel(m, lang) {
+  if (m !== 'auto') return m;
+  const g = S.gpu ? await gpuInfo() : null;
+  const en = !lang || lang === 'en' || lang === 'auto' && S.lang === 'en';
+  if (g) return en ? 'onnx-community/whisper-small.en' : 'onnx-community/whisper-small';
+  return en ? 'onnx-community/whisper-base.en' : 'onnx-community/whisper-base';
 }
 function loadModel(model) {
   setStatus('Getting the speech model ready…', 0.02);
@@ -253,9 +267,11 @@ class Buf {
   get(n = this.len) { return this.data.slice(0, n); }
 }
 async function capture(stream, onChunk) {
-  const ctx = new AudioContext();
+  const ms = new MediaStream(stream.getAudioTracks());
+  let ctx, src;
+  try { ctx = new AudioContext({ sampleRate: SR16 }); src = ctx.createMediaStreamSource(ms); }
+  catch { try { ctx && ctx.close(); } catch {} ctx = new AudioContext(); src = ctx.createMediaStreamSource(ms); }
   await ctx.audioWorklet.addModule(TAP_URL);
-  const src = ctx.createMediaStreamSource(new MediaStream(stream.getAudioTracks()));
   const node = new AudioWorkletNode(ctx, 'tap');
   const mute = ctx.createGain(); mute.gain.value = 0;
   src.connect(node); node.connect(mute); mute.connect(ctx.destination);
@@ -333,7 +349,7 @@ function startChromeRec(track, lang, h) {
   })();
   return { stop() { stopped = true; try { cur && cur.stop(); } catch {} }, get local() { return local; } };
 }
-const unclearChrome = (conf) => S.skipUnclear && conf > 0 && conf < 0.3;
+const unclearChrome = () => false; // never throw away what was heard
 function recErrorText(code) {
   if (code === 'track-unsupported') return 'Your Chrome is too old to caption computer sound. Update Chrome (Settings → About Chrome), or switch the engine to Whisper.';
   if (code === 'not-allowed' || code === 'service-not-allowed') return 'Speech permission was blocked. Click the icon left of the web address, allow the microphone, and refresh.';
@@ -431,6 +447,64 @@ function testKey() {
   });
 }
 
+/* ---------------- Whisper streaming: cut at natural pauses, never rewrite ---------------- */
+class WhisperStream {
+  constructor(model, lang, h) {
+    Object.assign(this, { model, lang, h });
+    this.seg = new Buf(); this.lastSpeech = -1; this.speechStart = -1; this.floor = 0.01;
+    this.busy = false; this.stopped = false; this.lastInterim = 0;
+    this.timer = setInterval(() => this.tick(), 150);
+  }
+  push(x, rms) {
+    if (this.stopped) return;
+    this.seg.push(x);
+    this.floor = rms < this.floor ? rms : this.floor + (rms - this.floor) * 0.002;
+    if (rms > Math.max(0.008, this.floor * 3)) {
+      if (this.speechStart < 0) this.speechStart = Math.max(0, this.seg.len - x.length);
+      this.lastSpeech = this.seg.len;
+    }
+  }
+  plan() {
+    const seg = this.seg, len = seg.len;
+    if (this.lastSpeech < 0) { if (len > SR16) seg.drop(len - SR16 * 0.3); return null; }
+    if (this.speechStart > SR16 * 0.5) { // trim silence before speech
+      const d = this.speechStart - SR16 * 0.3; seg.drop(d); this.speechStart -= d; this.lastSpeech -= d; return null;
+    }
+    const silence = (len - this.lastSpeech) / SR16;
+    const speech = (this.lastSpeech - Math.max(0, this.speechStart)) / SR16;
+    if ((silence >= 0.45 && speech >= 1.2) || silence >= 0.9) return { final: true, cut: Math.min(len, this.lastSpeech + SR16 * 0.3) };
+    if (len >= S.seg * SR16) return { final: true, cut: quietIdx(seg.data, (S.seg - 4) * SR16, S.seg * SR16) };
+    if (S.showInterim && len > SR16 && performance.now() - this.lastInterim > S.upd * 1000) { this.lastInterim = performance.now(); return { final: false, cut: len }; }
+    return null;
+  }
+  async tick() {
+    if (this.busy || this.stopped) return;
+    const p = this.plan(); if (!p) return;
+    if (this.seg.len > (S.seg + 10) * SR16) setStatus('Your computer is falling behind. Pick a smaller Whisper model in Settings.', 0);
+    this.busy = true;
+    try {
+      const r = await transcribe(this.seg.get(p.cut), this.model, { language: this.lang });
+      if (this.stopped && !this.flushing) return;
+      const t = clean(r.text, { live: true });
+      if (p.final) {
+        this.seg.drop(p.cut);
+        this.lastSpeech -= p.cut;
+        if (this.lastSpeech <= 0) { this.lastSpeech = -1; this.speechStart = -1; } else this.speechStart = 0;
+        this.h.onFinal(t);
+      } else if (t) this.h.onInterim && this.h.onInterim(t);
+    } catch (e) { if (e.message !== 'stopped') this.h.onError && this.h.onError(e); }
+    finally { this.busy = false; }
+  }
+  async flush() { // finish whatever was said before Stop
+    this.stopped = true; this.flushing = true; clearInterval(this.timer);
+    while (this.busy) await sleep(40);
+    if (this.lastSpeech > SR16 * 0.3) {
+      try { const r = await transcribe(this.seg.get(Math.min(this.seg.len, this.lastSpeech + SR16 * 0.3)), this.model, { language: this.lang }); const t = clean(r.text, { live: true }); if (t) this.h.onFinal(t); } catch {}
+    }
+  }
+  stop() { this.stopped = true; clearInterval(this.timer); }
+}
+
 /* ---------------- LIVE CAPTIONS ---------------- */
 let live = null;
 let capLines = [], capInterim = '', lastShown = 0;
@@ -517,10 +591,7 @@ async function startLive() {
     level = rms;
     if (!live) return;
     if (live.engine === 'deepgram') { if (live.dg) live.dg.push(x); return; }
-    if (live.engine !== 'whisper' || !live.ready) return;
-    live.seg.push(x);
-    live.floor = rms < live.floor ? rms : live.floor + (rms - live.floor) * 0.002;
-    if (rms > Math.max(0.006, live.floor * 3)) live.lastSpeech = live.seg.len;
+    if (live.ws) live.ws.push(x, rms);
   });
   btn.disabled = false; btn.textContent = 'Stop captions'; btn.className = 'btn stop';
   capLines = []; capInterim = ''; renderCaps();
@@ -536,13 +607,18 @@ async function startLive() {
     });
     return;
   }
-  $('#liveState').textContent = 'Loading speech model…';
-  try { await loadModel(S.liveModel); }
-  catch (e) { if (live) { setStatus('Model failed to load: ' + e.message, 0); stopLive(); } return; }
-  if (!live) return;
-  live.ready = true;
-  $('#liveState').innerHTML = '<span class="live-dot"></span>Listening';
-  live.timer = setInterval(tick, S.upd * 1000);
+  $('#liveState').textContent = 'Loading AI…';
+  const me = live;
+  const model = await resolveModel(S.liveModel, S.lang);
+  try { await loadModel(model); }
+  catch (e) { if (live === me) { setStatus('The AI failed to load: ' + e.message + '. Check your internet for the first download.', 0); stopLive(); } return; }
+  if (live !== me) return;
+  me.ws = new WhisperStream(model, S.lang, {
+    onFinal: (t) => { if (live === me) { if (t) emit('final', t); else emit('interim', ''); } },
+    onInterim: (t) => { if (live === me) emit('interim', t); },
+    onError: (e) => setStatus('Caption error: ' + e.message, 0),
+  });
+  $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · AI on this computer';
 }
 
 function connectLiveDeepgram(me) {
@@ -560,41 +636,10 @@ function connectLiveDeepgram(me) {
   });
 }
 
-async function tick() {
-  if (!live || !live.ready || live.busy) return;
-  const seg = live.seg, len = seg.len;
-  if (len < SR16 * 0.4) return;
-  if (live.lastSpeech < 0) { if (len > SR16 * 1.5) seg.drop(len - SR16 * 0.3); return; }
-  if (len > (S.seg + 8) * SR16) setStatus('Your computer is falling behind. Pick the Tiny model, turn on "Use graphics card", or use the Deepgram engine.', 0);
-  const silence = (len - live.lastSpeech) / SR16;
-  let final = false, cut = len;
-  // Finish a caption at a natural pause, or at the quietest spot once it gets long.
-  if (silence >= 0.5) { final = true; cut = Math.min(len, live.lastSpeech + SR16 * 0.25); }
-  else if (len >= S.seg * SR16) { final = true; cut = quietIdx(seg.data, (S.seg - 4) * SR16, Math.min(len, S.seg * SR16)); }
-  if (!final && !S.showInterim) return; // stable mode: only finished sentences, nothing rewrites
-  if (cut < SR16 * 0.3) cut = len;
-  const audio = seg.get(cut);
-  live.busy = true;
-  const me = live;
-  try {
-    const r = await transcribe(audio, S.liveModel, { language: S.lang });
-    if (live !== me) return;
-    const t = clean(r.text, { live: true });
-    if (final) {
-      seg.drop(cut);
-      live.lastSpeech = live.lastSpeech - cut;
-      if (live.lastSpeech < 0) live.lastSpeech = -1;
-      if (t) emit('final', t); else emit('interim', '');
-    } else if (t) emit('interim', t);
-  } catch (e) {
-    if (e.message !== 'stopped') setStatus('Caption error: ' + e.message, 0);
-  } finally { me.busy = false; }
-}
-
 function stopLive() {
   if (!live) return;
   const l = live; live = null;
-  clearInterval(l.timer);
+  if (l.ws) l.ws.stop();
   if (l.rec) l.rec.stop();
   if (l.dg) l.dg.close();
   if (l.cap) l.cap.close();
@@ -704,16 +749,17 @@ $('#fileGo').onclick = async () => {
     const audio = await decodeFile(fileObj);
     if (S.fileEngine === 'deepgram') { await fileViaDeepgram(audio, run); return; }
     const parts = splitAudio(audio);
-    await loadModel(S.fileModel);
+    const fmodel = await resolveModel(S.fileModel, S.fileLang);
+    await loadModel(fmodel);
     const t0 = performance.now();
     for (let i = 0; i < parts.length; i++) {
       if (run.stop) break;
       const [s, e] = parts[i];
       const eta = i ? Math.round(((performance.now() - t0) / i) * (parts.length - i) / 1000) : null;
-      setStatus(`Listening… part ${i + 1} of ${parts.length}${eta != null ? ` · about ${clock(eta)} left` : ''}`, i / parts.length);
+      setStatus(`AI is reading the file… ${Math.round(i / parts.length * 100)}%${eta != null ? ` · about ${clock(eta)} left` : ''}`, i / parts.length);
       const piece = audio.subarray(s, e);
       if (rmsOf(piece, 0, piece.length) < 0.002) continue;
-      const r = await transcribe(piece, S.fileModel, { timestamps: true, language: S.fileLang });
+      const r = await transcribe(piece, fmodel, { timestamps: true, language: S.fileLang === 'auto' ? S.lang : S.fileLang });
       const off = s / SR16;
       if (r.chunks && r.chunks.length) {
         for (const c of r.chunks) {
@@ -890,16 +936,24 @@ async function startDict() {
       onError: (c) => { if (dict === me) { setStatus(recErrorText(c), 0); stopDict(); } },
     });
   } else {
-    if (S.dictEngine === 'browser') toast('No built-in speech here. Using Whisper.');
     if (live && live.engine === 'whisper') { toast('Stop live captions first.'); return; }
     let stream;
-    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } }); }
-    catch { setStatus('Microphone permission was blocked. Click the lock icon in the address bar and allow it.', 0); return; }
-    const buf = new Buf();
-    dict = { stream, buf, whisper: true };
-    loadModel(S.liveModel).catch(() => {});
-    dict.cap = await capture(stream, (x, rms) => { level = rms; buf.push(x); });
-    $('#dictState').innerHTML = '<span class="live-dot"></span>Recording… press Stop when done';
+    try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
+    catch { setStatus('Microphone permission was blocked. Click the icon left of the web address and allow it.', 0); return; }
+    const me = (dict = { stream });
+    btn.textContent = 'Stop'; btn.className = 'btn stop';
+    $('#dictState').textContent = 'Loading AI…';
+    const model = await resolveModel(S.liveModel, S.lang);
+    try { await loadModel(model); } catch (e) { if (dict === me) { setStatus('The AI failed to load: ' + e.message, 0); stopDict(); } return; }
+    if (dict !== me) return;
+    me.ws = new WhisperStream(model, S.lang, {
+      onFinal: (t) => { $('#dictInterim').textContent = ''; if (t) insertText(t); },
+      onInterim: (t) => { if (dict === me) $('#dictInterim').textContent = t; },
+      onError: (e) => setStatus('Speech error: ' + e.message, 0),
+    });
+    me.cap = await capture(stream, (x, rms) => { level = rms; if (me.ws) me.ws.push(x, rms); });
+    $('#dictState').innerHTML = '<span class="live-dot"></span>Talk now · AI on this computer';
+    return;
   }
   btn.textContent = 'Stop'; btn.className = 'btn stop';
 }
@@ -911,16 +965,7 @@ async function stopDict() {
   if (d.rec) { setTimeout(() => { d.rec.stop(); d.cap && d.cap.close(); d.stream && d.stream.getTracks().forEach((t) => t.stop()); }, 700); return; }
   d.cap && d.cap.close(); d.stream.getTracks().forEach((t) => t.stop());
   if (d.dg) { d.dg.finish().catch(() => {}); return; }
-  const audio = d.buf.get();
-  if (audio.length < SR16 * 0.3) return;
-  btn.disabled = true; $('#dictState').textContent = 'Turning speech into text…';
-  try {
-    for (const [s, e] of splitAudio(audio)) {
-      const r = await transcribe(audio.subarray(s, e), S.liveModel, { language: S.lang });
-      insertText(clean(r.text, { live: true, sounds: false }));
-    }
-  } catch (e) { if (e.message !== 'stopped') setStatus('Could not transcribe: ' + e.message, 0); }
-  btn.disabled = false; $('#dictState').textContent = '';
+  if (d.ws) { btn.disabled = true; $('#dictState').textContent = 'Finishing…'; await d.ws.flush(); btn.disabled = false; $('#dictState').textContent = ''; }
 }
 $('#dictGo').onclick = startDict;
 $('#dCopy').onclick = () => copyText(ta.value);

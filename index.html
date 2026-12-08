@@ -203,8 +203,8 @@ h3{font-size:17px}
         </label>
         <label>Engine
           <select id="engine">
-            <option value="browser">Chrome speech · like Live Caption, no sign-up</option>
-            <option value="whisper">Whisper · offline AI, slower</option>
+            <option value="whisper">Whisper AI · most accurate, runs on your PC</option>
+            <option value="browser">Chrome speech · lighter, less accurate</option>
             <option value="deepgram">Deepgram · needs an account</option>
           </select>
         </label>
@@ -215,12 +215,12 @@ h3{font-size:17px}
           <span class="hint">Free: <a href="https://console.deepgram.com/signup" target="_blank" rel="noopener">make a Deepgram account</a> → API Keys → create one. It's saved only in this browser.</span>
           <div class="row"><button class="btn" id="dgTest">Test key</button><span class="hint" id="dgTestOut"></span></div>
         </div>
-        <label id="liveModelBox">Whisper model
+        <label id="liveModelBox">AI size
           <select id="liveModel">
-            <option value="onnx-community/whisper-tiny.en">Tiny · fastest · ~40 MB</option>
-            <option value="onnx-community/whisper-base.en" selected>Base · balanced · ~80 MB</option>
-            <option value="onnx-community/whisper-small.en">Small · best hearing · ~250 MB</option>
-            <option value="onnx-community/whisper-base">Base · other languages</option>
+            <option value="auto">Auto · best for this computer</option>
+            <option value="onnx-community/whisper-small.en">Small · great hearing · ~250 MB once</option>
+            <option value="onnx-community/whisper-base.en">Base · faster · ~80 MB once</option>
+            <option value="onnx-community/whisper-tiny.en">Tiny · fastest, weakest · ~40 MB</option>
           </select>
         </label>
         <label class="check">Skip non-English or unclear speech <input type="checkbox" id="skipUnclear"></label>
@@ -251,9 +251,9 @@ h3{font-size:17px}
               <select id="pos"><option value="bottom">Bottom</option><option value="top">Top</option></select></label>
             <label><span>Clear captions after silence <b id="clearV"></b></span>
               <input type="range" id="clearAfter" min="0" max="30" step="1"></label>
-            <label id="updBox"><span>Whisper update speed <b id="updV"></b></span>
+            <label id="updBox"><span>Instant-words refresh <b id="updV"></b></span>
               <input type="range" id="upd" min="0.4" max="3" step="0.1"></label>
-            <label id="segBox"><span>Whisper longest caption <b id="segV"></b></span>
+            <label id="segBox"><span>Longest caption <b id="segV"></b></span>
               <input type="range" id="seg" min="3" max="20" step="1"></label>
             <label class="check">Show sound labels like [music] <input type="checkbox" id="sounds"></label>
             <label class="check">Hide swear words <input type="checkbox" id="mask"></label>
@@ -308,9 +308,9 @@ h3{font-size:17px}
         <h3>File settings</h3>
         <label>Engine
           <select id="fileEngine">
-            <option value="browser">Chrome speech · no sign-up, plays through the file</option>
-            <option value="whisper">Whisper · offline AI, slower</option>
-            <option value="deepgram">Deepgram · needs an account, very fast</option>
+            <option value="whisper">Whisper AI · reads the whole file fast</option>
+            <option value="browser">Chrome speech · plays the file at normal speed</option>
+            <option value="deepgram">Deepgram · needs an account</option>
           </select></label>
         <div id="fileChromeBox" class="set" style="gap:14px">
           <label>Speed
@@ -318,12 +318,12 @@ h3{font-size:17px}
           <label class="check">Play the sound while it listens <input type="checkbox" id="filePlay"></label>
         </div>
         <p class="hint" id="fileKeyHint" hidden>Add your Deepgram key in Live captions → Settings (pick Deepgram there to see the box).</p>
-        <label id="fileModelBox">Whisper model
+        <label id="fileModelBox">AI size
           <select id="fileModel">
-            <option value="onnx-community/whisper-base.en">Base · quick · ~80 MB</option>
-            <option value="onnx-community/whisper-small.en" selected>Small · great hearing · ~250 MB</option>
-            <option value="onnx-community/whisper-large-v3-turbo">Large Turbo · best · big download</option>
-            <option value="onnx-community/whisper-base">Base · other languages</option>
+            <option value="auto">Auto · best for this computer</option>
+            <option value="onnx-community/whisper-small.en">Small · great hearing · ~250 MB once</option>
+            <option value="onnx-community/whisper-base.en">Base · faster · ~80 MB once</option>
+            <option value="onnx-community/whisper-large-v3-turbo">Large Turbo · the very best · ~1 GB once, needs a good GPU</option>
           </select></label>
         <label>Language
           <select id="fileLang"><option value="auto">Same as live captions</option>
@@ -364,8 +364,8 @@ h3{font-size:17px}
         <h3>Speech to text</h3>
         <label>Engine
           <select id="dictEngine">
-            <option value="browser">Chrome speech · instant, no sign-up</option>
-            <option value="whisper">Whisper · offline, talk then stop</option>
+            <option value="whisper">Whisper AI · most accurate</option>
+            <option value="browser">Chrome speech · lighter</option>
             <option value="deepgram">Deepgram · needs an account</option>
           </select></label>
         <label class="check">Voice commands <input type="checkbox" id="cmds"></label>
