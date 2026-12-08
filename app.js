@@ -29,19 +29,20 @@ const LANG_TAG = { en: 'en-US', es: 'es-ES', fr: 'fr-FR', de: 'de-DE', pt: 'pt-B
 
 /* ---------------- settings ---------------- */
 const DEF = {
-  src: 'system', engine: 'whisper', localSR: true, fileSpeed: 1, filePlay: true, dgKey: '', showInterim: false, skipUnclear: true,
+  src: 'system', engine: 'auto', localSR: false, fileSpeed: 1, filePlay: true, dgKey: '', showInterim: false, skipUnclear: true,
   liveModel: 'auto',
   delay: 0, upd: 1, size: 34, lines: 3, lang: 'en', theme: 'wb', pos: 'bottom',
   seg: 12, clearAfter: 8, sounds: false, mask: false, gpu: true, fixes: '',
   fileEngine: 'whisper', fileModel: 'auto', fileLang: 'auto', fileTs: true,
-  dictEngine: 'whisper', cmds: true, capMode: 'words', v: 4,
+  dictEngine: 'auto', cmds: true, capMode: 'words', v: 5,
 };
 let S = { ...DEF };
 try {
   const saved = JSON.parse(localStorage.getItem('hearit.settings') || '{}');
   if (!saved.v) for (const k of ['seg', 'sounds']) delete saved[k];
   if ((saved.v || 0) < 4) for (const k of ['engine', 'dictEngine', 'fileEngine', 'showInterim', 'liveModel', 'fileModel', 'seg', 'gpu']) delete saved[k];
-  Object.assign(S, saved, { v: 4 });
+  if ((saved.v || 0) < 5) for (const k of ['engine', 'dictEngine', 'localSR']) delete saved[k];
+  Object.assign(S, saved, { v: 5 });
 } catch {}
 function save() { try { localStorage.setItem('hearit.settings', JSON.stringify(S)); } catch {} }
 
@@ -91,9 +92,9 @@ function bindSettings() {
 function showEngineBits() {
   const usesDg = S.engine === 'deepgram' || S.fileEngine === 'deepgram' || S.dictEngine === 'deepgram';
   $('#dgBox').style.display = usesDg ? '' : 'none';
-  $('#liveModelBox').style.display = S.engine === 'whisper' ? '' : 'none';
-  $('#updBox').style.display = S.engine === 'whisper' ? '' : 'none';
-  $('#segBox').style.display = S.engine === 'whisper' ? '' : 'none';
+  $('#liveModelBox').style.display = ['whisper', 'auto'].includes(S.engine) ? '' : 'none';
+  $('#updBox').style.display = ['whisper', 'auto'].includes(S.engine) ? '' : 'none';
+  $('#segBox').style.display = ['whisper', 'auto'].includes(S.engine) ? '' : 'none';
   $('#fileModelBox').style.display = S.fileEngine === 'whisper' ? '' : 'none';
   $('#localBox').hidden = ![S.engine, S.fileEngine, S.dictEngine].includes('browser');
   $('#fileChromeBox').style.display = S.fileEngine === 'browser' ? '' : 'none';
@@ -173,12 +174,14 @@ function makeWorker() {
         const old = dl.get(m.file) || { l: 0, t: 0 };
         dl.set(m.file, { l: m.loaded || old.l, t: m.total || old.t });
         let l = 0, t = 0; for (const v of dl.values()) { l += v.l; t += v.t; }
-        if (t > 1e6) setStatus(`Downloading the speech model… ${mb(l)} of ${mb(t)} (only happens the first time)`, l / t);
-        else setStatus('Getting the speech model ready…', 0.05);
+        if (quietLoad) { if (t > 1e6) setPill(Math.round(l / t * 100)); }
+        else if (t > 1e6) setStatus(modelCached ? `Loading the AI from this computer… ${Math.round(l / t * 100)}%` : `Downloading the AI… ${mb(l)} of ${mb(t)} (only the first time, then it's saved)`, l / t);
+        else setStatus('Getting the AI ready…', 0.05);
       }
     } else if (m.type === 'ready') {
-      dl.clear(); device = m.device;
-      if (m.device === 'webgpu') { setStatus('AI ready · running on your graphics card ✓', 1); hideStatus(1800); }
+      dl.clear(); device = m.device; setPill('ready');
+      if (quietLoad) {}
+      else if (m.device === 'webgpu') { setStatus('AI ready · running on your graphics card ✓', 1); hideStatus(1800); }
       else setStatus('AI ready, but running on your processor (slower). For speed, update Chrome and your graphics driver, and keep "Use graphics card" on.', 1);
     } else if (m.id && pending.has(m.id)) {
       const p = pending.get(m.id); pending.delete(m.id);
@@ -195,6 +198,7 @@ function ask(msg, transfer = []) {
   return new Promise((res, rej) => { pending.set(id, { res, rej }); worker.postMessage({ ...msg, id }, transfer); });
 }
 function resetWorker() {
+  aiPromise = null; aiModel = null;
   if (worker) worker.terminate();
   for (const p of pending.values()) p.rej(new Error('stopped'));
   pending.clear(); dl.clear(); worker = null;
@@ -213,8 +217,36 @@ async function resolveModel(m, lang) {
   if (g) return en ? 'onnx-community/whisper-small.en' : 'onnx-community/whisper-small';
   return en ? 'onnx-community/whisper-base.en' : 'onnx-community/whisper-base';
 }
-function loadModel(model) {
-  setStatus('Getting the speech model ready…', 0.02);
+let modelCached = false;
+async function isCached(model) {
+  try {
+    const c = await caches.open('transformers-cache');
+    return (await c.keys()).some((k) => k.url.includes('/' + model + '/') && k.url.includes('.onnx'));
+  } catch { return false; }
+}
+try { navigator.storage && navigator.storage.persist && navigator.storage.persist(); } catch {} // keep the AI saved
+let quietLoad = false, aiPromise = null, aiModel = null;
+function setPill(v) {
+  const p = $('#aiPill'); p.hidden = false;
+  if (v === 'ready') { p.textContent = 'AI ready'; p.className = 'pill ok'; }
+  else if (v === 'fail') { p.textContent = 'AI unavailable'; p.className = 'pill'; }
+  else { p.textContent = modelCached ? `Loading AI ${v}%` : `Getting AI ${v}%`; p.className = 'pill'; }
+}
+// Loads the AI once. quiet = in the background without the big status bar.
+function ensureAI(model, quiet) {
+  if (!quiet) quietLoad = false;
+  if (aiModel === model && aiPromise) {
+    if (!quiet && $('#aiPill').className !== 'pill ok') setStatus('Getting the AI ready…', 0.05);
+    return aiPromise;
+  }
+  quietLoad = !!quiet; aiModel = model;
+  aiPromise = loadModel(model).catch((e) => { aiPromise = null; setPill('fail'); throw e; });
+  return aiPromise;
+}
+async function loadModel(model) {
+  modelCached = await isCached(model);
+  if (quietLoad) { setPill(0); return ask({ type: 'load', model, gpu: S.gpu }); }
+  setStatus(modelCached ? 'Loading the AI from this computer…' : 'Getting the AI ready…', 0.02);
   return ask({ type: 'load', model, gpu: S.gpu });
 }
 function transcribe(audio, model, { timestamps = false, language = 'en' } = {}) {
@@ -610,6 +642,7 @@ async function startLive() {
   if (fileRun) { toast('Wait for the file to finish, or press Stop on the file tab.'); return; }
   let engine = S.engine;
   if (engine === 'deepgram' && needKey()) return;
+  if (engine === 'auto' && !SpeechRec) engine = 'whisper';
   if (engine === 'browser' && !SpeechRec) {
     toast('This browser has no Chrome speech. Using Whisper. For the best captions, use Chrome or Edge.', 5000);
     engine = 'whisper';
@@ -641,6 +674,28 @@ async function startLive() {
   live.rel = new Releaser((t) => emit('final', t));
 
   if (engine === 'deepgram') { connectLiveDeepgram(live); return; }
+  if (engine === 'auto') { // instant Chrome speech now, switch to the Whisper AI the moment it's ready
+    const me = live;
+    const model = await resolveModel(S.liveModel, S.lang);
+    me.rec = startChromeRec(stream.getAudioTracks()[0], S.lang, {
+      onStatus: () => { if (live === me && me.rec) $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · instant mode, AI on the way'; },
+      onFinal: (t) => { if (live === me) me.rel.update(splitW(clean(t)), true); },
+      onInterim: (t) => { if (live === me && me.rec) me.rel.update(splitW(clean(t)), false); },
+      onError: () => {},
+    });
+    $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · instant mode, AI on the way';
+    ensureAI(model, true).then(() => {
+      if (live !== me) return;
+      const old = me.rec; me.rec = null;
+      me.ws = new WhisperStream(model, S.lang, {
+        onFinal: (t) => { if (live === me && t) emit('final', t); },
+        onError: (e) => setStatus('Caption error: ' + e.message, 0),
+      });
+      setTimeout(() => { try { old.stop(); } catch {} me.rel.update(me.rel.prev, true); }, 1200); // small overlap, no gap
+      $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · Whisper AI';
+    }).catch(() => {});
+    return;
+  }
   if (engine === 'browser') {
     const me = live;
     me.rec = startChromeRec(stream.getAudioTracks()[0], S.lang, {
@@ -654,7 +709,7 @@ async function startLive() {
   $('#liveState').textContent = 'Loading AI…';
   const me = live;
   const model = await resolveModel(S.liveModel, S.lang);
-  try { await loadModel(model); }
+  try { await ensureAI(model, false); }
   catch (e) { if (live === me) { setStatus('The AI failed to load: ' + e.message + '. Check your internet for the first download.', 0); stopLive(); } return; }
   if (live !== me) return;
   me.ws = new WhisperStream(model, S.lang, {
@@ -793,7 +848,7 @@ $('#fileGo').onclick = async () => {
     if (S.fileEngine === 'deepgram') { await fileViaDeepgram(audio, run); return; }
     const parts = splitAudio(audio);
     const fmodel = await resolveModel(S.fileModel, S.fileLang);
-    await loadModel(fmodel);
+    await ensureAI(fmodel, false);
     const t0 = performance.now();
     const fileLang = S.fileLang === 'auto' ? S.lang : S.fileLang;
     const quiet = Math.max(0.0004, rmsOf(audio, 0, audio.length) * 0.06); // relative, so quiet recordings still work
@@ -995,18 +1050,29 @@ async function startDict() {
     btn.textContent = 'Stop'; btn.className = 'btn stop';
     return;
   }
-  if (S.dictEngine === 'browser' && SpeechRec) {
+  if ((S.dictEngine === 'browser' || S.dictEngine === 'auto') && SpeechRec) {
     let stream = null;
     try { stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } }); }
     catch { setStatus('Microphone permission was blocked. Click the icon left of the web address and allow the microphone.', 0); return; }
     const me = (dict = { stream, rel: new Releaser(insertText) });
-    me.cap = await capture(stream, (x, rms) => { level = rms; });
+    me.cap = await capture(stream, (x, rms) => { level = rms; if (me.ws) me.ws.push(x, rms); });
+    if (S.dictEngine === 'auto') {
+      const model = await resolveModel(S.liveModel, S.lang);
+      ensureAI(model, true).then(() => {
+        if (dict !== me || !me.rec) return;
+        const old = me.rec; me.rec = null;
+        me.ws = new WhisperStream(model, S.lang, { onFinal: (t) => insertText(t), onError: (e) => setStatus('Speech error: ' + e.message, 0) });
+        setTimeout(() => { try { old.stop(); } catch {} me.rel.update(me.rel.prev, true); }, 1200);
+        $('#dictState').innerHTML = '<span class="live-dot"></span>Talk now · Whisper AI';
+      }).catch(() => {});
+    }
     me.rec = startChromeRec(stream.getAudioTracks()[0], S.lang, {
-      onStatus: (s) => { if (dict === me) $('#dictState').innerHTML = '<span class="live-dot"></span>' + chromeLabel(s).replace('Listening', 'Talk now'); },
+      onStatus: (s) => { if (dict === me && me.rec) $('#dictState').innerHTML = '<span class="live-dot"></span>' + (S.dictEngine === 'auto' ? 'Talk now · instant mode, AI on the way' : chromeLabel(s).replace('Listening', 'Talk now')); },
       onFinal: (t) => { me.rel.update(splitW(t), true); },
-      onInterim: (t) => { if (dict === me) me.rel.update(splitW(t), false); },
-      onError: (c) => { if (dict === me) { setStatus(recErrorText(c), 0); stopDict(); } },
+      onInterim: (t) => { if (dict === me && me.rec) me.rel.update(splitW(t), false); },
+      onError: (c) => { if (dict === me && S.dictEngine !== 'auto') { setStatus(recErrorText(c), 0); stopDict(); } },
     });
+    if (S.dictEngine === 'auto' && me.rec) $('#dictState').innerHTML = '<span class="live-dot"></span>Talk now · instant mode, AI on the way';
   } else {
     if (live && live.engine === 'whisper') { toast('Stop live captions first.'); return; }
     let stream;
@@ -1016,7 +1082,7 @@ async function startDict() {
     btn.textContent = 'Stop'; btn.className = 'btn stop';
     $('#dictState').textContent = 'Loading AI…';
     const model = await resolveModel(S.liveModel, S.lang);
-    try { await loadModel(model); } catch (e) { if (dict === me) { setStatus('The AI failed to load: ' + e.message, 0); stopDict(); } return; }
+    try { await ensureAI(model, false); } catch (e) { if (dict === me) { setStatus('The AI failed to load: ' + e.message, 0); stopDict(); } return; }
     if (dict !== me) return;
     me.ws = new WhisperStream(model, S.lang, {
       onFinal: (t) => insertText(t),
@@ -1033,7 +1099,7 @@ async function stopDict() {
   const btn = $('#dictGo'); btn.textContent = 'Start talking'; btn.className = 'btn primary';
   $('#dictInterim').textContent = ''; $('#dictState').textContent = '';
   if (!d) return;
-  if (d.rec) { setTimeout(() => { d.rec.stop(); d.cap && d.cap.close(); d.stream && d.stream.getTracks().forEach((t) => t.stop()); }, 700); return; }
+  if (d.rec) { const r = d.rec; setTimeout(() => { r.stop(); d.cap && d.cap.close(); d.stream && d.stream.getTracks().forEach((t) => t.stop()); }, 700); if (d.ws) d.ws.stop(); return; }
   d.cap && d.cap.close(); d.stream.getTracks().forEach((t) => t.stop());
   if (d.dg) { d.dg.finish().catch(() => {}); return; }
   if (d.ws) { btn.disabled = true; $('#dictState').textContent = 'Finishing…'; await d.ws.flush(); btn.disabled = false; $('#dictState').textContent = ''; }
@@ -1115,4 +1181,9 @@ if (location.protocol === 'file:') {
 }
 
 bindSettings();
+setTimeout(async () => { // get the AI in the background so it's ready without waiting
+  if ([S.engine, S.dictEngine].includes('auto') || [S.engine, S.dictEngine, S.fileEngine].includes('whisper')) {
+    try { await ensureAI(await resolveModel(S.liveModel, S.lang), true); } catch {}
+  }
+}, 1500);
 renderCaps();

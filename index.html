@@ -62,6 +62,8 @@ header{position:sticky;top:0;z-index:5;display:flex;align-items:center;gap:16px;
 .logo svg{width:38px;height:38px;filter:drop-shadow(0 0 14px rgba(124,243,255,.35))}
 .logo h1{font-size:19px;font-weight:600}
 .logo h1 span{color:var(--mute);font-weight:400}
+.pill{font-size:12px;font-weight:500;padding:4px 10px;border-radius:999px;background:rgba(255,255,255,.07);border:1px solid var(--edge);color:var(--mute);white-space:nowrap}
+.pill.ok{color:var(--good);border-color:rgba(110,240,194,.35);background:rgba(110,240,194,.08)}
 nav{display:flex;gap:4px;margin-left:auto;padding:5px;border-radius:999px;background:rgba(255,255,255,.05);border:1px solid var(--edge);flex-wrap:wrap}
 nav button{position:relative;background:transparent;border:0;padding:9px 18px;border-radius:999px;cursor:pointer;min-height:42px;color:var(--mute);font-weight:500;transition:color .3s var(--ease),background .3s var(--ease)}
 nav button:hover{color:var(--ink)}
@@ -75,6 +77,7 @@ nav button[aria-selected=true]{color:var(--ink);background:rgba(255,255,255,.12)
       <rect x="1" y="1" width="62" height="62" rx="17" fill="rgba(255,255,255,.06)" stroke="rgba(255,255,255,.18)"/>
       <path d="M12 34c4 0 4-10 8-10s4 16 8 16 4-22 8-22 4 26 8 26 4-14 8-14" fill="none" stroke="url(#lg)" stroke-width="4.5" stroke-linecap="round"/></svg>
     <h1>HearIt <span>Captions</span></h1>
+    <span id="aiPill" class="pill" hidden></span>
   </div>
   <nav role="tablist">
     <button role="tab" data-tab="live" aria-selected="true">Live captions</button>
@@ -204,7 +207,8 @@ h3{font-size:17px}
         </label>
         <label>Engine
           <select id="engine">
-            <option value="whisper">Whisper AI · most accurate, runs on your PC</option>
+            <option value="auto">Auto · starts instantly, upgrades to the AI</option>
+            <option value="whisper">Whisper AI only · most accurate</option>
             <option value="browser">Chrome speech · lighter, less accurate</option>
             <option value="deepgram">Deepgram · needs an account</option>
           </select>
@@ -366,7 +370,8 @@ h3{font-size:17px}
         <h3>Speech to text</h3>
         <label>Engine
           <select id="dictEngine">
-            <option value="whisper">Whisper AI · most accurate</option>
+            <option value="auto">Auto · instant, upgrades to the AI</option>
+            <option value="whisper">Whisper AI only · most accurate</option>
             <option value="browser">Chrome speech · lighter</option>
             <option value="deepgram">Deepgram · needs an account</option>
           </select></label>
