@@ -138,6 +138,11 @@ h3{font-size:17px}
   .caps{font-family:var(--cap-font,inherit);text-shadow:var(--cap-shadow,none)}
   .caps .orig{display:block;font-size:.55em;opacity:.65;font-weight:500;margin-top:.2em}
 .caps.movie{background:transparent!important;border-color:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none}
+  .caps.yt{background:transparent!important;border-color:transparent;box-shadow:none;backdrop-filter:none;-webkit-backdrop-filter:none;padding:0;border-radius:0;text-align:left;font-weight:500;letter-spacing:0;line-height:1.5}
+  .caps.yt .line{background:var(--cap-bg);-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:.06em .35em;border-radius:2px}
+  .caps.yt .interim{opacity:1}
+  .caps .pop{animation:pop .12s ease-out}
+  @keyframes pop{from{opacity:0}to{opacity:1}}
   .caps.has-orig{max-height:calc(var(--cap-size)*1.32*var(--cap-lines) + .7em + var(--cap-size)*.8)}
   .alert{position:absolute;top:18px;left:50%;transform:translateX(-50%);z-index:3;display:flex;align-items:center;gap:14px;padding:12px 14px 12px 16px;border-radius:20px;min-width:min(92%,420px);
     background:rgba(255,154,139,.16);border:1px solid rgba(255,154,139,.55);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);box-shadow:0 0 0 0 rgba(255,154,139,.5);animation:alertPulse 1.2s var(--ease) 3}
@@ -281,7 +286,7 @@ h3{font-size:17px}
           </div></label>
         <label>Font
           <select id="capFont">
-            <option value="geist">Modern (Geist)</option><option value="atkinson">Extra clear (Atkinson Hyperlegible)</option>
+            <option value="roboto">YouTube (Roboto)</option><option value="geist">Modern (Geist)</option><option value="atkinson">Extra clear (Atkinson Hyperlegible)</option>
             <option value="lexend">Easy reading (Lexend, good for dyslexia)</option><option value="serif">Book (Literata)</option>
             <option value="inter">Inter</option><option value="poppins">Poppins</option><option value="montserrat">Montserrat</option>
             <option value="nunito">Nunito (rounded)</option><option value="fredoka">Fredoka (bubbly)</option><option value="comic">Comic Neue (casual)</option>
@@ -302,12 +307,8 @@ h3{font-size:17px}
         <label>Pop-out background
           <select id="pipBg"><option value="auto">Match captions</option><option value="black">Black</option><option value="custom">Custom color…</option></select></label>
         <div id="pipColorBox" class="row"><label class="color">Pop-out color <input type="color" id="pipColor"></label></div>
-        <label class="check">Clear overlay: captions float on your screen, no box (Windows) <input type="checkbox" id="overlay"></label>
-        <div id="ovBox" class="set" style="gap:8px">
-          <a class="btn" href="HearIt-Overlay.zip" download style="text-align:center">Download the overlay helper</a>
-          <span class="hint">Unzip it and double-click "Start HearIt Overlay". Drag the captions to move them. Right-click its tray icon to lock them in place so clicks go through, change size, or close.</span>
-          <span class="hint" id="ovState"></span>
-        </div>
+        <a class="btn primary" id="ovGet" href="HearIt%20Overlay.bat" download="HearIt Overlay.bat" style="text-align:center">Clear captions on screen (Windows)</a>
+        <span class="hint" id="ovState">One click to download, then double-click the file. Captions float over everything with no box.</span>
         <hr class="soft">
         <label class="check">Sound alerts <input type="checkbox" id="alerts"></label>
         <div id="alertBoxSet" class="set" style="gap:12px">

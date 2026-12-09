@@ -34,7 +34,7 @@ const DEF = {
   delay: 0, upd: 1, size: 34, lines: 3, lang: 'en', theme: 'wb', pos: 'bottom',
   seg: 12, clearAfter: 8, sounds: false, mask: false, gpu: true, fixes: '',
   fileEngine: 'whisper', fileModel: 'auto', fileLang: 'auto', fileTs: true,
-  dictEngine: 'auto', cmds: true, capMode: 'words', speed: 'fast', v: 5,
+  dictEngine: 'auto', cmds: true, capMode: 'words', speed: 'instant', v: 7,
   trTo: 'off', trShowOrig: true, capFont: 'geist', capOutline: false, words: '',
   alerts: false, alertSet: ['doorbell', 'alarm', 'phone', 'baby', 'glass'], alertName: '', alertNotify: false,
   fileSpk: true, readAlong: true, pipW: 0, pipH: 0,
@@ -46,7 +46,9 @@ try {
   if (!saved.v) for (const k of ['seg', 'sounds']) delete saved[k];
   if ((saved.v || 0) < 4) for (const k of ['engine', 'dictEngine', 'fileEngine', 'showInterim', 'liveModel', 'fileModel', 'seg', 'gpu']) delete saved[k];
   if ((saved.v || 0) < 5) for (const k of ['engine', 'dictEngine', 'localSR']) delete saved[k];
-  Object.assign(S, saved, { v: 5 });
+  if ((saved.v || 0) < 6) for (const k of ['theme', 'size', 'lines', 'capFont', 'speed']) delete saved[k]; // new YouTube-style default
+  if ((saved.v || 0) < 7) { if (saved.theme === 'yt') delete saved.theme; if (saved.capFont === 'roboto') delete saved.capFont; if (saved.size === 30 && saved.lines === 2) { delete saved.size; delete saved.lines; } } // undo YouTube look
+  Object.assign(S, saved, { v: 7 });
 } catch {}
 function save() { try { localStorage.setItem('hearit.settings', JSON.stringify(S)); } catch {} }
 
@@ -57,7 +59,7 @@ const LABELS = {
 };
 const THEMES = {
   wb: ['#ffffff', 'rgba(0,0,0,.85)'], yb: ['#ffe14d', 'rgba(0,0,0,.9)'],
-  bw: ['#111111', 'rgba(255,255,255,.95)'], clear: ['#ffffff', 'rgba(0,0,0,.35)'], movie: ['#ffffff', 'rgba(0,0,0,0)'], custom: ['#ffffff', 'rgba(0,0,0,.85)'],
+  bw: ['#111111', 'rgba(255,255,255,.95)'], clear: ['#ffffff', 'rgba(0,0,0,.35)'], movie: ['#ffffff', 'rgba(0,0,0,0)'], yt: ['#ffffff', 'rgba(8,8,8,.75)'], custom: ['#ffffff', 'rgba(0,0,0,.85)'],
 };
 
 function bindSettings() {
@@ -116,7 +118,7 @@ function onSettingChanged(key) {
   if (key === 'fixes') fixList = null;
   if (key === 'trTo' || key === 'lang') { showTrHint(); $('#trOrigBox').hidden = S.trTo === 'off'; if (S.trTo !== 'off' && S.trTo !== S.lang) getTranslator(S.lang, S.trTo).catch(() => {}); }
   if (['capFont', 'capOutline', 'capFg', 'capBg', 'capBgA', 'pipBg', 'pipColor'].includes(key)) applyCaptionStyle();
-  if (['overlay', 'size', 'lines', 'theme', 'capFont', 'capFg'].includes(key)) { $('#ovBox').hidden = !S.overlay; ovLast = ''; if (key === 'overlay') pingOverlay(); else sendOverlay(); }
+  if (['size', 'lines', 'theme', 'capFont', 'capFg'].includes(key)) { ovLast = ''; sendOverlay(); }
   if (key === 'alerts') { $('#alertBoxSet').hidden = !S.alerts; if (S.alerts) getClassifier().catch(() => {}); }
   if (key === 'alertNotify' && S.alertNotify && 'Notification' in window) Notification.requestPermission();
   if (key === 'readAlong') $('#transcript').classList.toggle('ra', S.readAlong);
@@ -137,10 +139,10 @@ function applyCaptionStyle() {
     root.style.setProperty('--cap-shadow', S.capOutline || S.theme === 'movie' ? OUTLINE : 'none');
   }
   if (pipWin) {
-    const pb = S.pipBg === 'black' ? '#000' : S.pipBg === 'custom' ? S.pipColor : S.theme === 'movie' ? '#000' : bg.replace(/[\d.]+\)$/, '1)');
+    const pb = S.pipBg === 'black' ? '#000' : S.pipBg === 'custom' ? S.pipColor : S.theme === 'movie' || S.theme === 'yt' ? '#000' : bg.replace(/[\d.]+\)$/, '1)');
     pipWin.document.documentElement.style.background = pb; pipWin.document.body.style.background = pb;
   }
-  for (const box of [$('#caps'), pipCaps].filter(Boolean)) box.classList.toggle('movie', S.theme === 'movie');
+  for (const box of [$('#caps'), pipCaps].filter(Boolean)) { box.classList.toggle('movie', S.theme === 'movie'); box.classList.toggle('yt', S.theme === 'yt'); }
   $('#stage').classList.toggle('top', S.pos === 'top');
   $('#transcript').classList.toggle('nots', !S.fileTs);
 }
@@ -720,16 +722,16 @@ function sendOverlay() {
     let text = capLines.map((c) => c.t).join(' ') + (capInterim ? ' ' + capInterim : '');
     if (text.length > 320) text = '…' + text.slice(-320).replace(/^\S*\s/, '');
     const fg = S.theme === 'custom' ? S.capFg : (THEMES[S.theme] || THEMES.wb)[0];
-    const p = JSON.stringify({ text, size: S.size, lines: S.lines, font: S.capFont, fg: fg === '#111111' ? '#ffffff' : fg, bg: '#00000000' });
+    const p = JSON.stringify({ text, size: S.size, lines: S.lines, font: S.capFont, fg: fg === '#111111' ? '#ffffff' : fg, bg: S.theme === 'yt' ? '#BF080808' : '#00000000' });
     if (p === ovLast) return; ovLast = p;
     fetch(OV + '/caption', { method: 'POST', mode: 'no-cors', body: p }).catch(() => {});
   }, 40);
 }
 async function pingOverlay() {
   const st = $('#ovState'); if (!st) return;
-  if (!S.overlay) { st.textContent = ''; return; }
+  if (!S.overlay) return;
   try { const r = await fetch(OV + '/ping', { cache: 'no-store' }); ovOk = r.ok; } catch { ovOk = false; }
-  st.textContent = ovOk ? 'Overlay connected ✓' : 'Overlay not running. Double-click "Start HearIt Overlay" (and click Allow if Chrome asks about your local network).';
+  st.textContent = ovOk ? 'Clear captions are on ✓ (close them from the tray icon)' : 'Double-click "HearIt Overlay" in your Downloads. Click Allow if Chrome asks.';
   st.style.color = ovOk ? 'var(--good)' : 'var(--mute)';
   if (ovOk) { ovLast = ''; sendOverlay(); }
 }
@@ -741,16 +743,16 @@ function renderCaps(animateLast = false) {
   if (capsPaused) return;
   for (const box of [$('#caps'), pipCaps].filter(Boolean)) {
     if (!capLines.length && !capInterim) { box.replaceChildren(); continue; }
-    const wrap = document.createElement('div');
+    const wrap = document.createElement('div'), line = document.createElement('span'); line.className = 'line'; wrap.append(line);
     capLines.forEach((c, i) => {
       const s = document.createElement('span'); s.textContent = c.t + ' ';
-      if (animateLast && i === capLines.length - 1) s.className = 'ph';
-      wrap.append(s);
+      if (animateLast && i === capLines.length - 1) s.className = 'pop';
+      line.append(s);
     });
     const lastO = capLines.length && capLines[capLines.length - 1].o;
     if (lastO && S.trShowOrig) { const o = document.createElement('span'); o.className = 'orig'; o.textContent = lastO; wrap.append(o); }
     box.classList.toggle('has-orig', !!(lastO && S.trShowOrig));
-    if (capInterim) { const s = document.createElement('span'); s.className = 'interim'; s.textContent = capInterim; wrap.append(s); }
+    if (capInterim) { const s = document.createElement('span'); s.className = 'interim'; s.textContent = capInterim; line.append(s); }
     box.replaceChildren(wrap);
   }
   $('#idle').style.opacity = live || capLines.length ? '0' : '1';
@@ -982,6 +984,8 @@ async function popOut() {
   .caps{box-sizing:border-box;height:100%;color:var(--cap-fg);font:600 var(--cap-size)/1.32 var(--cap-font);letter-spacing:-.01em;text-shadow:var(--cap-shadow);
   padding:.3em .6em;display:flex;flex-direction:column;justify-content:flex-end;overflow:hidden}
   .interim{opacity:.55}.ph{animation:capIn .6s cubic-bezier(.22,1,.36,1)}
+  .caps.yt .line{background:var(--cap-bg);-webkit-box-decoration-break:clone;box-decoration-break:clone;padding:.06em .35em;font-weight:500}
+  .caps.yt{line-height:1.5}.pop{animation:pop .12s ease-out}@keyframes pop{from{opacity:0}to{opacity:1}}
   @keyframes capIn{from{opacity:0;filter:blur(8px);transform:translateY(6px)}to{opacity:1;filter:none;transform:none}}
   .caps:empty::before{content:"Listening…";opacity:.45}
   .orig{display:block;font-size:.55em;opacity:.65;font-weight:500}`;
@@ -1792,9 +1796,9 @@ const FONTS = {
   geist: '"Geist",system-ui,sans-serif', atkinson: '"Atkinson Hyperlegible",system-ui,sans-serif', lexend: '"Lexend",system-ui,sans-serif', serif: '"Literata",Georgia,serif',
   inter: '"Inter",system-ui,sans-serif', poppins: '"Poppins",system-ui,sans-serif', nunito: '"Nunito",system-ui,sans-serif', montserrat: '"Montserrat",system-ui,sans-serif',
   fredoka: '"Fredoka",system-ui,sans-serif', comic: '"Comic Neue","Comic Sans MS",cursive', merriweather: '"Merriweather",Georgia,serif', oswald: '"Oswald",Impact,sans-serif',
-  bangers: '"Bangers",Impact,cursive', mono: '"Space Mono",ui-monospace,monospace', arial: 'Arial,Helvetica,sans-serif', verdana: 'Verdana,Geneva,sans-serif',
+  bangers: '"Bangers",Impact,cursive', roboto: '"Roboto","YouTube Sans",Arial,sans-serif', mono: '"Space Mono",ui-monospace,monospace', arial: 'Arial,Helvetica,sans-serif', verdana: 'Verdana,Geneva,sans-serif',
 };
-const GFONT = { inter: 'Inter:wght@600', poppins: 'Poppins:wght@600', nunito: 'Nunito:wght@700', montserrat: 'Montserrat:wght@600', fredoka: 'Fredoka:wght@600',
+const GFONT = { roboto: 'Roboto:wght@500', inter: 'Inter:wght@600', poppins: 'Poppins:wght@600', nunito: 'Nunito:wght@700', montserrat: 'Montserrat:wght@600', fredoka: 'Fredoka:wght@600',
   comic: 'Comic+Neue:wght@700', merriweather: 'Merriweather:wght@700', oswald: 'Oswald:wght@500', bangers: 'Bangers', mono: 'Space+Mono:wght@700',
   atkinson: 'Atkinson+Hyperlegible:wght@700', lexend: 'Lexend:wght@600', serif: 'Literata:opsz,wght@7..72,600', geist: 'Geist:wght@600' };
 function loadFont(doc, key) {
@@ -1818,7 +1822,7 @@ function applyPreset(name) {
   }
   applyCaptionStyle();
   if (!capLines.length) { capLines = [{ t: 'This is how your captions will look.' }]; renderCaps(true); lastShown = Date.now(); }
-  toast(`Style: ${name === 'bold' ? 'Big & bold' : name[0].toUpperCase() + name.slice(1)}`);
+  toast(`Style: ${name === 'bold' ? 'Big & bold' : name === 'youtube' ? 'YouTube' : name[0].toUpperCase() + name.slice(1)}`);
 }
 function pipControls(d) {
   const st = d.createElement('style');
@@ -1872,7 +1876,8 @@ document.addEventListener('keydown', (e) => {
 
 /* ================= wiring ================= */
 function initExtras() {
-  $('#ovBox').hidden = !S.overlay; pingOverlay();
+  pingOverlay();
+  $('#ovGet').addEventListener('click', () => { S.overlay = true; save(); setTimeout(pingOverlay, 1500); });
   // alerts chips
   const chips = document.querySelectorAll('#alertChips button');
   const mark = () => chips.forEach((b) => b.setAttribute('aria-pressed', String(S.alertSet.includes(b.dataset.a))));
