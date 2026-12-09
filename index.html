@@ -227,7 +227,7 @@ h3{font-size:17px}
           </div>
         </label>
         <label>Speed
-          <div class="seg speedSeg"><button data-v="fast">Fastest</button><button data-v="balanced">Balanced</button><button data-v="accurate">Most accurate</button></div></label>
+          <div class="seg speedSeg"><button data-v="instant">Instant</button><button data-v="fast">Fast</button><button data-v="balanced">Balanced</button><button data-v="accurate">Accurate</button></div></label>
         <label>Engine
           <select id="engine">
             <option value="auto">Auto · starts instantly, upgrades to the AI</option>
@@ -302,6 +302,12 @@ h3{font-size:17px}
         <label>Pop-out background
           <select id="pipBg"><option value="auto">Match captions</option><option value="black">Black</option><option value="custom">Custom color…</option></select></label>
         <div id="pipColorBox" class="row"><label class="color">Pop-out color <input type="color" id="pipColor"></label></div>
+        <label class="check">Clear overlay: captions float on your screen, no box (Windows) <input type="checkbox" id="overlay"></label>
+        <div id="ovBox" class="set" style="gap:8px">
+          <a class="btn" href="HearIt-Overlay.zip" download style="text-align:center">Download the overlay helper</a>
+          <span class="hint">Unzip it and double-click "Start HearIt Overlay". Drag the captions to move them. Right-click its tray icon to lock them in place so clicks go through, change size, or close.</span>
+          <span class="hint" id="ovState"></span>
+        </div>
         <hr class="soft">
         <label class="check">Sound alerts <input type="checkbox" id="alerts"></label>
         <div id="alertBoxSet" class="set" style="gap:12px">
@@ -454,7 +460,7 @@ h3{font-size:17px}
       <aside class="card glass set">
         <h3>Speech to text</h3>
         <label>Speed
-          <div class="seg speedSeg"><button data-v="fast">Fastest</button><button data-v="balanced">Balanced</button><button data-v="accurate">Most accurate</button></div></label>
+          <div class="seg speedSeg"><button data-v="instant">Instant</button><button data-v="fast">Fast</button><button data-v="balanced">Balanced</button><button data-v="accurate">Accurate</button></div></label>
         <label>Engine
           <select id="dictEngine">
             <option value="auto">Auto · instant, upgrades to the AI</option>

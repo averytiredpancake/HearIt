@@ -38,7 +38,7 @@ const DEF = {
   trTo: 'off', trShowOrig: true, capFont: 'geist', capOutline: false, words: '',
   alerts: false, alertSet: ['doorbell', 'alarm', 'phone', 'baby', 'glass'], alertName: '', alertNotify: false,
   fileSpk: true, readAlong: true, pipW: 0, pipH: 0,
-  capFg: '#ffffff', capBg: '#000000', capBgA: 85, pipBg: 'auto', pipColor: '#000000',
+  capFg: '#ffffff', capBg: '#000000', capBgA: 85, pipBg: 'auto', pipColor: '#000000', overlay: false,
 };
 let S = { ...DEF };
 try {
@@ -116,6 +116,7 @@ function onSettingChanged(key) {
   if (key === 'fixes') fixList = null;
   if (key === 'trTo' || key === 'lang') { showTrHint(); $('#trOrigBox').hidden = S.trTo === 'off'; if (S.trTo !== 'off' && S.trTo !== S.lang) getTranslator(S.lang, S.trTo).catch(() => {}); }
   if (['capFont', 'capOutline', 'capFg', 'capBg', 'capBgA', 'pipBg', 'pipColor'].includes(key)) applyCaptionStyle();
+  if (['overlay', 'size', 'lines', 'theme', 'capFont', 'capFg'].includes(key)) { $('#ovBox').hidden = !S.overlay; ovLast = ''; if (key === 'overlay') pingOverlay(); else sendOverlay(); }
   if (key === 'alerts') { $('#alertBoxSet').hidden = !S.alerts; if (S.alerts) getClassifier().catch(() => {}); }
   if (key === 'alertNotify' && S.alertNotify && 'Notification' in window) Notification.requestPermission();
   if (key === 'readAlong') $('#transcript').classList.toggle('ra', S.readAlong);
@@ -161,6 +162,14 @@ function getFixes() {
 }
 const SWEARS = /\b(f+u+c+k\w*|motherf\w*|shit\w*|bullshit|bitch\w*|asshole\w*|dick(head)?s?|puss(y|ies)|cunt\w*|bastard\w*|nigg\w*|whore\w*|slut\w*)\b/gi;
 const FAKE = /^(thank you\.?|thanks for watching[.!]*|thank you for watching[.!]*|please subscribe[.!]*|you\.?|bye\.?|\.+|subtitles by .*)$/i;
+// AI glitch guard: "guide, guide, guide, guide" -> "guide". Also drops output that is mostly one repeated word.
+function dropLoops(t) {
+  t = t.replace(/\b([\p{L}\p{N}']+)(?:[\s,.!?-]+\1\b){2,}[,.!?]?/giu, '$1');
+  t = t.replace(/\b((?:[\p{L}\p{N}']+\s+){1,3}[\p{L}\p{N}']+)(?:[\s,.!?-]+\1\b){2,}/giu, '$1');
+  const w = (t.toLowerCase().match(/[\p{L}\p{N}']+/gu) || []);
+  if (w.length >= 6 && new Set(w).size / w.length < 0.3) return '';
+  return t;
+}
 const FOREIGN = /foreign language|speaking in [a-z]+|\[foreign\]|\(foreign\)|non-english/i;
 
 function clean(text, { live = false, sounds = S.sounds } = {}) {
@@ -169,6 +178,8 @@ function clean(text, { live = false, sounds = S.sounds } = {}) {
   if (!sounds) t = t.replace(/\[[^\]]*\]|\([^)]*\)|\*[^*]*\*/g, ' ');
   t = t.replace(/\s+/g, ' ').trim();
   if (live && FAKE.test(t)) return '';
+  t = dropLoops(t);
+  if (!t) return '';
   for (const [re, to] of getFixes()) t = t.replace(re, to);
   t = applyWordList(t);
   if (S.mask) t = t.replace(SWEARS, (w) => w[0] + '*'.repeat(w.length - 1));
@@ -277,6 +288,12 @@ function resetWorker() {
   for (const p of pending.values()) p.rej(new Error('stopped'));
   pending.clear(); dl.clear(); worker = null;
 }
+let lagShown = 0;
+function showLag(me, model, s) {
+  if (live !== me || performance.now() - lagShown < 600) return; lagShown = performance.now();
+  const tot = s + S.delay;
+  $('#liveState').innerHTML = `<span class="live-dot"></span>Listening · ${aiName(model)} · <b style="color:${tot < 1 ? 'var(--good)' : tot < 1.6 ? 'var(--a1)' : 'var(--warm)'}">${tot.toFixed(1)} s behind</b>`;
+}
 const aiName = (m) => /moonshine/i.test(m) ? 'Moonshine AI (fast)' : 'Whisper AI';
 let gpuCache;
 async function gpuInfo() {
@@ -290,6 +307,7 @@ async function resolveModel(m, lang, kind = 'live') {
   if (m !== 'auto') return m;
   const g = S.gpu ? await gpuInfo() : null;
   const en = !lang || lang === 'en' || lang === 'auto' && S.lang === 'en';
+  if (kind === 'live' && en && S.speed === 'instant') return 'onnx-community/moonshine-tiny-ONNX';
   if (kind === 'live' && en && S.speed !== 'accurate') return g ? 'onnx-community/moonshine-base-ONNX' : 'onnx-community/moonshine-tiny-ONNX';
   if (g) return en ? 'onnx-community/whisper-small.en' : 'onnx-community/whisper-small';
   return en ? 'onnx-community/whisper-base.en' : 'onnx-community/whisper-base';
@@ -589,6 +607,7 @@ class Releaser {
       let s = 0;
       while (s < hyp.length && s < this.prev.length && normW(hyp[s]) === normW(this.prev[s])) s++;
       if (S.speed === 'fast') s = Math.max(s, hyp.length - 2); // fastest: only the newest 2 words wait for a second listen
+      if (S.speed === 'instant') s = Math.max(s, hyp.length - 1); // instant: only the very newest word waits
       this.prev = hyp;
       n = releasable(hyp, s);
     }
@@ -619,13 +638,14 @@ class WhisperStream {
     if (this.busy || this.stopped) return;
     const seg = this.seg, len = seg.len;
     if (this.lastSpeech < 0) { if (len > SR16) seg.drop(len - SR16 * 0.3); return; }
-    if (len < SR16 * (S.speed === 'fast' ? 0.35 : 0.6)) return;
-    const endUtt = (len - this.lastSpeech) / SR16 >= 0.8;
-    const gap = S.speed === 'fast' ? 150 : S.speed === 'balanced' ? 250 : S.capMode === 'words' ? 300 : 550;
+    if (len < SR16 * (S.speed === 'instant' ? 0.25 : S.speed === 'fast' ? 0.35 : 0.6)) return;
+    const endUtt = (len - this.lastSpeech) / SR16 >= (S.speed === 'instant' ? 0.5 : 0.8);
+    var gap = S.speed === 'instant' ? 40 : S.speed === 'fast' ? 150 : S.speed === 'balanced' ? 250 : S.capMode === 'words' ? 300 : 550;
     if (!endUtt && performance.now() - this.lastRun < gap) return;
     this.lastRun = performance.now();
     const cut = endUtt ? Math.min(len, this.lastSpeech + SR16 * 0.3) : len;
     this.busy = true;
+    const t0 = performance.now();
     try {
       const r = await transcribe(seg.get(cut), this.model, this.msh ? {} : { language: this.lang, timestamps: true, task: whisperTask() });
       if (this.stopped) return;
@@ -634,9 +654,15 @@ class WhisperStream {
         seg.drop(cut); this.lastSpeech -= cut; if (this.lastSpeech <= 0) this.lastSpeech = -1;
         return;
       }
+      const before = this.rel.shown;
       this.rel.update(this.wordsOf(r), false);
+      if (this.rel.shown > before && this.h.onLag) {
+        // newest shown word was heard roughly one word (~0.35 s) before the end of this audio
+        const lag = (performance.now() - t0) / 1000 + (this.rel.prev.length - this.rel.shown) * 0.35 + gap / 2000;
+        this.lag = this.lag == null ? lag : this.lag * 0.8 + lag * 0.2; this.h.onLag(this.lag);
+      }
       if (this.msh) { // Moonshine has no timestamps: keep each piece short by finishing it at a quiet spot
-        const maxLen = S.speed === 'fast' ? 5 : 7;
+        const maxLen = S.speed === 'instant' ? 3.5 : S.speed === 'fast' ? 5 : 7;
         if (cut / SR16 > maxLen) {
           const c = quietIdx(seg.data, (maxLen - 2) * SR16, cut - SR16 * 0.4);
           const r2 = await transcribe(seg.get(c), this.model, {});
@@ -684,8 +710,34 @@ let capLines = [], capInterim = '', lastShown = 0;
 const historyItems = [];
 let pipWin = null, pipCaps = null;
 
+/* ---------- clear overlay (Windows helper) ---------- */
+const OV = 'http://localhost:47811';
+let ovLast = '', ovTimer = null, ovOk = false;
+function sendOverlay() {
+  if (!S.overlay) return;
+  clearTimeout(ovTimer);
+  ovTimer = setTimeout(() => {
+    let text = capLines.map((c) => c.t).join(' ') + (capInterim ? ' ' + capInterim : '');
+    if (text.length > 320) text = '…' + text.slice(-320).replace(/^\S*\s/, '');
+    const fg = S.theme === 'custom' ? S.capFg : (THEMES[S.theme] || THEMES.wb)[0];
+    const p = JSON.stringify({ text, size: S.size, lines: S.lines, font: S.capFont, fg: fg === '#111111' ? '#ffffff' : fg, bg: '#00000000' });
+    if (p === ovLast) return; ovLast = p;
+    fetch(OV + '/caption', { method: 'POST', mode: 'no-cors', body: p }).catch(() => {});
+  }, 40);
+}
+async function pingOverlay() {
+  const st = $('#ovState'); if (!st) return;
+  if (!S.overlay) { st.textContent = ''; return; }
+  try { const r = await fetch(OV + '/ping', { cache: 'no-store' }); ovOk = r.ok; } catch { ovOk = false; }
+  st.textContent = ovOk ? 'Overlay connected ✓' : 'Overlay not running. Double-click "Start HearIt Overlay" (and click Allow if Chrome asks about your local network).';
+  st.style.color = ovOk ? 'var(--good)' : 'var(--mute)';
+  if (ovOk) { ovLast = ''; sendOverlay(); }
+}
+setInterval(pingOverlay, 4000);
+
 let capsPaused = false;
 function renderCaps(animateLast = false) {
+  sendOverlay();
   if (capsPaused) return;
   for (const box of [$('#caps'), pipCaps].filter(Boolean)) {
     if (!capLines.length && !capInterim) { box.replaceChildren(); continue; }
@@ -846,11 +898,13 @@ async function startLive() {
       onError: () => {},
     });
     $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · instant mode, AI on the way';
+    if (S.speed === 'instant') { $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · Instant (Chrome speech)'; return; }
     ensureAI(model, true).then(() => {
       if (live !== me) return;
       const old = me.rec; me.rec = null;
       me.ws = new WhisperStream(model, S.lang, {
         onFinal: (t) => { if (live === me && t) emit('final', t); },
+        onLag: (s) => showLag(me, model, s),
         onError: (e) => setStatus('Caption error: ' + e.message, 0),
       });
       setTimeout(() => { try { old.stop(); } catch {} me.rel.update(me.rel.prev, true); }, 1200); // small overlap, no gap
@@ -876,6 +930,7 @@ async function startLive() {
   if (live !== me) return;
   me.ws = new WhisperStream(model, S.lang, {
     onFinal: (t) => { if (live === me && t) emit('final', t); },
+    onLag: (s) => showLag(me, model, s),
     onError: (e) => setStatus('Caption error: ' + e.message, 0),
   });
   $('#liveState').innerHTML = '<span class="live-dot"></span>Listening · ' + aiName(model);
@@ -1817,6 +1872,7 @@ document.addEventListener('keydown', (e) => {
 
 /* ================= wiring ================= */
 function initExtras() {
+  $('#ovBox').hidden = !S.overlay; pingOverlay();
   // alerts chips
   const chips = document.querySelectorAll('#alertChips button');
   const mark = () => chips.forEach((b) => b.setAttribute('aria-pressed', String(S.alertSet.includes(b.dataset.a))));

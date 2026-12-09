@@ -68,7 +68,8 @@ self.onmessage = async (ev) => {
     } else if (m.type === 'transcribe') {
       await load(m.model, m.gpu);
       if (/moonshine/i.test(m.model)) { // Moonshine: fast, English, text only
-        const out = await asr(m.audio);
+        // cap how much it may write (~5 words a second) so it can't loop on noise
+        const out = await asr(m.audio, { max_new_tokens: Math.ceil(m.audio.length / 16000 * 6.5) + 4, repetition_penalty: 1.15, no_repeat_ngram_size: 4 });
         postMessage({ type: 'result', id: m.id, text: out.text || '', chunks: [] });
         return;
       }
